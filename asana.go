@@ -110,9 +110,14 @@ func UpdateCodeReviewSubtask(client *asana.Client, subtask *asana.Task, requeste
 	return subtask.Update(client, update)
 }
 
-// FindSubtaskByName finds a subtask which contains specified string.
+// FindCodeReviewSubtask finds the unique subtask for a PR and reviewer.
 // Subtasks are paginated the same way as stories, so scan all pages.
-func FindSubtaskByName(client *asana.Client, taskID string, findString string) (*asana.Task, error) {
+func FindCodeReviewSubtask(client *asana.Client, taskID string, prNumber int, reviewerLogin string) (*asana.Task, error) {
+	prefix := fmt.Sprintf("✍️ Code review: #%d ", prNumber)
+	suffix := " (@" + reviewerLogin + ")"
+
+	var match *asana.Task
+
 	task := &asana.Task{ID: taskID}
 	opts := &asana.Options{Limit: 100}
 
@@ -123,13 +128,19 @@ func FindSubtaskByName(client *asana.Client, taskID string, findString string) (
 		}
 
 		for _, s := range subtasks {
-			if strings.Contains(s.Name, findString) {
-				return s, nil
+			if !strings.HasPrefix(s.Name, prefix) || !strings.HasSuffix(s.Name, suffix) {
+				continue
 			}
+
+			if match != nil {
+				return nil, fmt.Errorf("multiple review subtasks for PR #%d and @%s under Asana task %s", prNumber, reviewerLogin, taskID)
+			}
+
+			match = s
 		}
 
 		if nextPage == nil || nextPage.Offset == "" {
-			return nil, nil
+			return match, nil
 		}
 
 		opts.Offset = nextPage.Offset

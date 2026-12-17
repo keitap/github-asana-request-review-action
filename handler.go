@@ -155,7 +155,7 @@ func (h *Handler) upsertReviewer(pr *github.PullRequestEvent, requester *Account
 	due := asana.Date(NextBusinessDay(h.conf.DueDate, time.Now(), h.conf.Holidays))
 
 	// add a review request task as a subtask if not exists.
-	subtask, err := FindSubtaskByName(h.ac, taskID, reviewer.Name)
+	subtask, err := FindCodeReviewSubtask(h.ac, taskID, pr.GetNumber(), reviewer.GitHubLogin)
 	if err != nil {
 		return fmt.Errorf(": %w", err)
 	}
@@ -234,7 +234,7 @@ func (h *Handler) handlePullRequestReviewEvent(pr *github.PullRequestReviewEvent
 		return fmt.Errorf(": %w", err)
 	}
 
-	subtask, err := FindSubtaskByName(h.ac, taskID, reviewer.Name)
+	subtask, err := FindCodeReviewSubtask(h.ac, taskID, pr.PullRequest.GetNumber(), reviewer.GitHubLogin)
 	if err != nil {
 		return fmt.Errorf(": %w", err)
 	}
