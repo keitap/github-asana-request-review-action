@@ -3,6 +3,7 @@ package githubasana
 import (
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"bitbucket.org/mikehouston/asana-go"
@@ -51,9 +52,25 @@ func (h *Handler) Handle(eventName string, eventPayload []byte) error {
 }
 
 func (h *Handler) handlePullRequestEvent(pr *github.PullRequestEvent) error {
+	// Skip the GitHub API call for pull requests that never mention an Asana task.
+	if _, _, taskID := parseAsanaTaskLink(pr.PullRequest.GetBody()); taskID == "" {
+		log.Println("asana task url not found in description.")
+
+		return nil
+	}
+
+	// The payload is a snapshot from when the event fired, and re-runs reuse it,
+	// so it can contradict the current state (e.g. "open" after the merge).
+	latest, err := getPullRequest(h.gh, pr.GetRepo().GetOwner().GetLogin(), pr.GetRepo().GetName(), pr.GetNumber())
+	if err != nil {
+		return fmt.Errorf(": %w", err)
+	}
+
+	pr.PullRequest = latest
+
 	workspaceID, projectID, taskID := parseAsanaTaskLink(pr.PullRequest.GetBody())
 	if taskID == "" {
-		log.Println("asana task url not found in description.")
+		log.Println("asana task url was removed from description.")
 
 		return nil
 	}
@@ -71,7 +88,6 @@ func (h *Handler) handlePullRequestEvent(pr *github.PullRequestEvent) error {
 
 	log.Printf("requester: %s", requester)
 
-	// add a review description comment to a parent task if not exists.
 	if err := h.updateTask(pr, requester, taskID); err != nil {
 		return fmt.Errorf(": %w", err)
 	}
@@ -79,29 +95,61 @@ func (h *Handler) handlePullRequestEvent(pr *github.PullRequestEvent) error {
 	return h.updateReviewers(pr, requester, taskID)
 }
 
+// updateTask syncs the pull request's comments on the parent task with the pull request:
+// the oldest one shows its current state and stays pinned only while it is open,
+// and any other pinned one is unpinned.
 func (h *Handler) updateTask(pr *github.PullRequestEvent, requester *Account, taskID string) error {
-	// add a review description comment to a parent task if not exists.
-	story, err := FindTaskComment(h.ac, taskID, signature)
+	prURL := pr.PullRequest.GetHTMLURL()
+	if prURL == "" {
+		return fmt.Errorf("missing pull request URL")
+	}
+
+	comments, err := findPullRequestComments(h.ac, taskID, prURL)
 	if err != nil {
 		return fmt.Errorf(": %w", err)
 	}
 
-	// upsert a review description comment of a parent task.
-	if err := h.upsertPullRequestComment(taskID, story, requester, pr); err != nil {
+	open := pr.PullRequest.GetState() == "open"
+
+	if len(comments) == 0 {
+		story, err := AddPullRequestCommentToTask(h.ac, taskID, requester, pr, open)
+		if err != nil {
+			return fmt.Errorf(": %w", err)
+		}
+
+		log.Printf("added comment to task: %s %s", taskID, story.ID)
+
+		return nil
+	}
+
+	text := createPullRequestCommentText(requester, pr)
+
+	if err := updatePullRequestComment(h.ac, comments[0].ID, text, open); err != nil {
 		return fmt.Errorf(": %w", err)
+	}
+
+	log.Printf("updated comment on task: %s %s pinned: %t", taskID, comments[0].ID, open)
+
+	// Asana cannot reject a duplicate comment, so concurrent runs may each have added one.
+	// Every run keeps the oldest, so they agree on which one stays pinned.
+	for _, c := range comments[1:] {
+		if !c.IsPinned {
+			continue
+		}
+
+		if err := updatePullRequestComment(h.ac, c.ID, text, false); err != nil {
+			return fmt.Errorf(": %w", err)
+		}
+
+		log.Printf("unpinned duplicate comment on task: %s %s", taskID, c.ID)
 	}
 
 	return nil
 }
 
 func (h *Handler) updateReviewers(pr *github.PullRequestEvent, requester *Account, taskID string) error {
-	var ghReviewers []*github.User
-	var reviewers []*Account
-
-	hasRequestedReviewersFields := pr.GetAction() == prEventActionReviewRequested ||
-		pr.GetAction() == prEventActionReviewRequestedRemoved
-
-	shouldUpdateReviewerEvent := hasRequestedReviewersFields ||
+	shouldUpdateReviewerEvent := pr.GetAction() == prEventActionReviewRequested ||
+		pr.GetAction() == prEventActionReviewRequestedRemoved ||
 		pr.GetAction() == prEventActionLabeled ||
 		pr.GetAction() == prEventActionUnlabeled ||
 		// to update diff numbers.
@@ -113,17 +161,16 @@ func (h *Handler) updateReviewers(pr *github.PullRequestEvent, requester *Accoun
 		return nil
 	}
 
-	if hasRequestedReviewersFields {
-		ghReviewers = pr.PullRequest.RequestedReviewers
-	} else {
-		var err error
-		ghReviewers, err = getRequestedReviewers(h.gh, pr.GetRepo().GetOwner().GetLogin(), pr.GetRepo().GetName(), pr.GetNumber())
-		if err != nil {
-			return fmt.Errorf(": %w", err)
-		}
+	ghReviewers := slices.Clone(pr.PullRequest.RequestedReviewers)
+
+	// GitHub drops a reviewer from the live requested reviewers once they submit a review,
+	// so a run that starts late would otherwise miss the reviewer this event requested.
+	if requested := pr.GetRequestedReviewer(); pr.GetAction() == prEventActionReviewRequested && requested != nil &&
+		!slices.ContainsFunc(ghReviewers, func(u *github.User) bool { return u.GetLogin() == requested.GetLogin() }) {
+		ghReviewers = append(ghReviewers, requested)
 	}
 
-	reviewers = make([]*Account, len(ghReviewers))
+	reviewers := make([]*Account, len(ghReviewers))
 
 	for i, r := range ghReviewers {
 		var err error
@@ -155,7 +202,7 @@ func (h *Handler) upsertReviewer(pr *github.PullRequestEvent, requester *Account
 	due := asana.Date(NextBusinessDay(h.conf.DueDate, time.Now(), h.conf.Holidays))
 
 	// add a review request task as a subtask if not exists.
-	subtask, err := FindCodeReviewSubtask(h.ac, taskID, pr.GetNumber(), reviewer.GitHubLogin)
+	subtask, err := FindCodeReviewSubtask(h.ac, taskID, pr.GetNumber(), reviewer.GitHubLogin, pr.PullRequest.GetHTMLURL())
 	if err != nil {
 		return fmt.Errorf(": %w", err)
 	}
@@ -170,12 +217,7 @@ func (h *Handler) upsertReviewer(pr *github.PullRequestEvent, requester *Account
 
 		log.Printf("added code review subtask to feature task: %s", subtask.ID)
 	} else {
-		assigneeGID, err := h.reRequestedAssignee(pr, reviewer)
-		if err != nil {
-			return fmt.Errorf(": %w", err)
-		}
-
-		err = UpdateCodeReviewSubtask(h.ac, subtask, requester, assigneeGID, pr)
+		err = UpdateCodeReviewSubtask(h.ac, subtask, requester, reRequestedAssignee(pr, reviewer), pr)
 		if err != nil {
 			return fmt.Errorf(": %w", err)
 		}
@@ -187,43 +229,20 @@ func (h *Handler) upsertReviewer(pr *github.PullRequestEvent, requester *Account
 }
 
 // reRequestedAssignee returns the reviewer's Asana user GID when the event re-requests their review.
-// The event is stale when the job is re-run, so the reviewer must still be requested.
-func (h *Handler) reRequestedAssignee(pr *github.PullRequestEvent, reviewer *Account) (string, error) {
+// The event is stale when the job is re-run, so the live pull request must still request the reviewer.
+func reRequestedAssignee(pr *github.PullRequestEvent, reviewer *Account) string {
 	if pr.GetAction() != prEventActionReviewRequested ||
 		pr.GetRequestedReviewer().GetLogin() != reviewer.GitHubLogin {
-		return "", nil
+		return ""
 	}
 
-	users, err := getRequestedReviewers(h.gh, pr.GetRepo().GetOwner().GetLogin(), pr.GetRepo().GetName(), pr.GetNumber())
-	if err != nil {
-		return "", fmt.Errorf("check requested reviewers: %w", err)
-	}
-
-	for _, user := range users {
+	for _, user := range pr.PullRequest.RequestedReviewers {
 		if user.GetLogin() == reviewer.GitHubLogin {
-			return reviewer.AsanaUserGID, nil
+			return reviewer.AsanaUserGID
 		}
 	}
 
-	return "", nil
-}
-
-func (h *Handler) upsertPullRequestComment(taskID string, story *asana.Story, requester *Account, pr *github.PullRequestEvent) error {
-	if story == nil {
-		if _, err := AddPullRequestCommentToTask(h.ac, taskID, requester, pr); err != nil {
-			return fmt.Errorf(": %w", err)
-		}
-
-		log.Printf("added comment to task: %s", taskID)
-	} else {
-		if _, err := UpdateTaskComment(h.ac, story.ID, requester, pr); err != nil {
-			return fmt.Errorf(": %w", err)
-		}
-
-		log.Printf("updated comment on task: %s %s", taskID, story.ID)
-	}
-
-	return nil
+	return ""
 }
 
 func (h *Handler) fetchAccount(githubLogin string) (*Account, error) {
@@ -261,7 +280,7 @@ func (h *Handler) handlePullRequestReviewEvent(pr *github.PullRequestReviewEvent
 		return fmt.Errorf(": %w", err)
 	}
 
-	subtask, err := FindCodeReviewSubtask(h.ac, taskID, pr.PullRequest.GetNumber(), reviewer.GitHubLogin)
+	subtask, err := FindCodeReviewSubtask(h.ac, taskID, pr.PullRequest.GetNumber(), reviewer.GitHubLogin, pr.PullRequest.GetHTMLURL())
 	if err != nil {
 		return fmt.Errorf(": %w", err)
 	}

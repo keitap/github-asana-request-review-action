@@ -197,11 +197,11 @@ func TestAddPullRequestCommentToTask(t *testing.T) {
 
 	taskID := createTask()
 
-	_, err := AddPullRequestCommentToTask(c, taskID, requester, pr)
+	_, err := AddPullRequestCommentToTask(c, taskID, requester, pr, true)
 	require.NoError(t, err)
 }
 
-func TestFindTaskComment(t *testing.T) {
+func TestFindPullRequestComments(t *testing.T) {
 	requireAsanaToken(t)
 
 	c := asana.NewClientWithAccessToken(asanaToken)
@@ -216,9 +216,10 @@ func TestFindTaskComment(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			story, err := FindTaskComment(c, test.taskID, signature)
+			// The comment on the task was written by an older version for this pull request.
+			comments, err := findPullRequestComments(c, test.taskID, "https://github.com/keitap/github-actions-test/pull/1")
 			require.NoError(t, err)
-			assert.Equal(t, test.expected, story != nil)
+			assert.Equal(t, test.expected, len(comments) > 0)
 		})
 	}
 }
@@ -252,10 +253,10 @@ func writeAsanaPage(t *testing.T, w http.ResponseWriter, data any, nextOffset st
 	require.NoError(t, json.NewEncoder(w).Encode(resp))
 }
 
-// TestFindTaskCommentAcrossPages reproduces the duplicate comment incident:
+// TestFindPullRequestCommentsAcrossPages reproduces the duplicate comment incident:
 // the stories endpoint returns entries oldest first, so on a task with more
 // than 100 stories the bot's comment only appears on a later page.
-func TestFindTaskCommentAcrossPages(t *testing.T) {
+func TestFindPullRequestCommentsAcrossPages(t *testing.T) {
 	fillerPage := make([]map[string]string, 100)
 	for i := range fillerPage {
 		fillerPage[i] = map[string]string{"gid": fmt.Sprintf("sys-%d", i), "text": "changed the due date"}
@@ -269,7 +270,7 @@ func TestFindTaskCommentAcrossPages(t *testing.T) {
 		{
 			name: "comment on second page is found",
 			secondPage: []map[string]string{
-				{"gid": "story-101", "text": "PR comment\n\n" + signature},
+				{"gid": "story-101", "text": "PR comment\n\n" + signature, "html_text": `<body><a href="https://github.com/owner/repo/pull/1">PR</a></body>`},
 			},
 			expectedID: "story-101",
 		},
@@ -295,14 +296,14 @@ func TestFindTaskCommentAcrossPages(t *testing.T) {
 
 			c := newFakeAsanaClient(t, mux)
 
-			story, err := FindTaskComment(c, "42", signature)
+			comments, err := findPullRequestComments(c, "42", "https://github.com/owner/repo/pull/1")
 			require.NoError(t, err)
 
 			if test.expectedID == "" {
-				assert.Nil(t, story)
+				assert.Empty(t, comments)
 			} else {
-				require.NotNil(t, story)
-				assert.Equal(t, test.expectedID, story.ID)
+				require.Len(t, comments, 1)
+				assert.Equal(t, test.expectedID, comments[0].ID)
 			}
 		})
 	}
@@ -330,7 +331,7 @@ func TestFindCodeReviewSubtaskAcrossPages(t *testing.T) {
 
 	c := newFakeAsanaClient(t, mux)
 
-	subtask, err := FindCodeReviewSubtask(c, "42", 123, "keitap")
+	subtask, err := FindCodeReviewSubtask(c, "42", 123, "keitap", "https://github.com/owner/repo/pull/123")
 	require.NoError(t, err)
 	require.NotNil(t, subtask)
 	assert.Equal(t, "sub-101", subtask.ID)
@@ -373,15 +374,43 @@ func TestUpdateCodeReviewSubtaskAssignee(t *testing.T) {
 	}
 }
 
-func TestUpdateTaskComment(t *testing.T) {
+func TestUpdatePullRequestComment(t *testing.T) {
 	requireAsanaToken(t)
 
 	c := asana.NewClientWithAccessToken(asanaToken)
 
 	pr := loadRequestReviewRequestedEvent()
 
-	_, err := UpdateTaskComment(c, storyID, requester, pr)
+	text := createPullRequestCommentText(requester, pr)
+
+	// Unpinning is what the SDK cannot do, so check that Asana honours it, then restore the pin.
+	for _, pinned := range []bool{false, true} {
+		require.NoError(t, updatePullRequestComment(c, storyID, text, pinned))
+		assert.Equal(t, pinned, fetchStoryPinned(t, c, storyID))
+	}
+}
+
+func fetchStoryPinned(t *testing.T, c *asana.Client, storyID string) bool {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, c.BaseURL.JoinPath("stories", storyID).String()+"?opt_fields=is_pinned", nil)
 	require.NoError(t, err)
+
+	resp, err := c.HTTPClient.Do(req)
+	require.NoError(t, err)
+
+	defer resp.Body.Close()
+
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	var body struct {
+		Data struct {
+			IsPinned bool `json:"is_pinned"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+
+	return body.Data.IsPinned
 }
 
 func TestCodeReviewSubtask(t *testing.T) {
@@ -403,7 +432,7 @@ func TestCodeReviewSubtask(t *testing.T) {
 	})
 
 	t.Run("FindCodeReviewSubtask", func(t *testing.T) {
-		found, err := FindCodeReviewSubtask(c, createTask(), 123, reviewer.GitHubLogin)
+		found, err := FindCodeReviewSubtask(c, createTask(), 123, reviewer.GitHubLogin, loadRequestReviewRequestedEvent().PullRequest.GetHTMLURL())
 		require.NoError(t, err)
 		require.NotNil(t, found)
 		assert.Equal(t, subtask.ID, found.ID)
@@ -435,6 +464,7 @@ func TestFindCodeReviewSubtask(t *testing.T) {
 	tests := []struct {
 		name       string
 		subtasks   []string
+		notes      string
 		expectedID string
 		wantErr    bool
 	}{
@@ -443,20 +473,24 @@ func TestFindCodeReviewSubtask(t *testing.T) {
 		{name: "another reviewer", subtasks: []string{"✍️ Code review: #123 Keita Kitamura (@keitap-2nd)"}},
 		{name: "reviewer renamed in Asana", subtasks: []string{"✍️ Code review: #123 Kitamura Keita (@keitap)"}, expectedID: "sub-0"},
 		{name: "multiple review subtasks", subtasks: []string{reviewSubtask, reviewSubtask}, wantErr: true},
+		{name: "same repository", subtasks: []string{reviewSubtask}, notes: `<body><a href="https://github.com/owner/repo/pull/123">#123: title</a></body>`, expectedID: "sub-0"},
+		{name: "another repository", subtasks: []string{reviewSubtask}, notes: `<body><a href="https://github.com/owner/other/pull/123">#123: title</a></body>`},
+		{name: "PR link removed by hand", subtasks: []string{reviewSubtask}, notes: `<body>review this</body>`, expectedID: "sub-0"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			page := make([]map[string]string, len(test.subtasks))
 			for i, name := range test.subtasks {
-				page[i] = map[string]string{"gid": fmt.Sprintf("sub-%d", i), "name": name}
+				page[i] = map[string]string{"gid": fmt.Sprintf("sub-%d", i), "name": name, "html_notes": test.notes}
 			}
 
 			mux := http.NewServeMux()
 			mux.HandleFunc("/tasks/42/subtasks", func(w http.ResponseWriter, r *http.Request) {
+				assert.Contains(t, r.URL.Query().Get("opt_fields"), "html_notes")
 				writeAsanaPage(t, w, page, "")
 			})
 
-			subtask, err := FindCodeReviewSubtask(newFakeAsanaClient(t, mux), "42", 123, "keitap")
+			subtask, err := FindCodeReviewSubtask(newFakeAsanaClient(t, mux), "42", 123, "keitap", "https://github.com/owner/repo/pull/123")
 			if test.wantErr {
 				require.Error(t, err)
 
