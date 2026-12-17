@@ -53,7 +53,9 @@ jobs:
       - name: Use local Dockerfile for testing
         run: yq '.runs.image = "Dockerfile"' -i action.yml
       - name: Self test
-        uses: ./
+        # Not `$/`: it ignores the action.yml edited by the previous step and
+        # would test the published image instead of the local Dockerfile.
+        uses: ./ # zizmor: ignore[self-repository]
         env:
           GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
           ASANA_TOKEN: "${{ secrets.ASANA_TOKEN }}"
