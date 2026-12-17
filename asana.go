@@ -1,9 +1,15 @@
 package githubasana
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
 	"html"
+	"io"
 	"log"
+	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -13,6 +19,8 @@ import (
 )
 
 const signature = "#github-asana-request-review"
+
+var pullRequestLink = regexp.MustCompile(`<a\s[^>]*?\bhref="([^"]+/pull/[0-9]+)"`)
 
 var taskURLMatcher = regexp.MustCompile(`https://app.asana.com/0/(\d+)/(\d+)`)
 
@@ -32,23 +40,24 @@ func parseAsanaTaskLink(text string) (workspaceID string, projectID string, task
 	return "", "", ""
 }
 
-func AddPullRequestCommentToTask(client *asana.Client, taskID string, requester *Account, pr *github.PullRequestEvent) (*asana.Story, error) {
+func AddPullRequestCommentToTask(client *asana.Client, taskID string, requester *Account, pr *github.PullRequestEvent, pinned bool) (*asana.Story, error) {
 	task := &asana.Task{ID: taskID}
 	story := &asana.StoryBase{
 		HTMLText: createPullRequestCommentText(requester, pr),
-		IsPinned: true,
+		IsPinned: pinned,
 	}
 
 	return task.CreateComment(client, story)
 }
 
-// FindTaskComment finds a story which contains specified string.
+// findPullRequestComments returns the parent task comments for the pull request, oldest first.
 // Stories include every activity event (field changes, likes, etc.), not just
-// comments, and the API returns them oldest first. Busy tasks easily exceed
-// one page, so all pages must be scanned before concluding there is no match.
-func FindTaskComment(client *asana.Client, taskID string, findString string) (*asana.Story, error) {
+// comments, and busy tasks easily exceed one page, so all pages are scanned.
+func findPullRequestComments(client *asana.Client, taskID, prURL string) ([]*asana.Story, error) {
 	task := &asana.Task{ID: taskID}
-	opts := &asana.Options{Limit: 100}
+	opts := &asana.Options{Limit: 100, Fields: []string{"text", "html_text", "is_pinned"}}
+
+	var comments []*asana.Story
 
 	for {
 		stories, nextPage, err := task.Stories(client, opts)
@@ -57,27 +66,61 @@ func FindTaskComment(client *asana.Client, taskID string, findString string) (*a
 		}
 
 		for _, s := range stories {
-			if strings.Contains(s.Text, findString) {
-				return s, nil
+			// Every pull request's comment carries the same signature, and comments
+			// from older versions have no other marker than the PR link.
+			if strings.Contains(s.Text, signature) && linkedPullRequest(s.HTMLText) == prURL {
+				comments = append(comments, s)
 			}
 		}
 
 		if nextPage == nil || nextPage.Offset == "" {
-			return nil, nil
+			return comments, nil
 		}
 
 		opts.Offset = nextPage.Offset
 	}
 }
 
-func UpdateTaskComment(client *asana.Client, storyID string, requester *Account, pr *github.PullRequestEvent) (*asana.Story, error) {
-	story := &asana.Story{ID: storyID}
-	newStory := &asana.StoryBase{
-		HTMLText: createPullRequestCommentText(requester, pr),
-		IsPinned: true,
+func linkedPullRequest(markup string) string {
+	// The generated PR link precedes any links in the title or attribution.
+	match := pullRequestLink.FindStringSubmatch(markup)
+	if match == nil {
+		return ""
 	}
 
-	return story.UpdateStory(client, newStory)
+	return html.UnescapeString(match[1])
+}
+
+// The SDK cannot unpin: StoryBase drops is_pinned from the JSON when it is false.
+func updatePullRequestComment(client *asana.Client, storyID, htmlText string, pinned bool) error {
+	body, err := json.Marshal(map[string]any{"data": map[string]any{"html_text": htmlText, "is_pinned": pinned}})
+	if err != nil {
+		return err
+	}
+
+	endpoint := client.BaseURL.JoinPath("stories", url.PathEscape(storyID))
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPut, endpoint.String(), bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := client.HTTPClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// Asana's error body explains the failure (e.g. a missing permission) and holds no credentials.
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+
+		return fmt.Errorf("update Asana story %s: %s: %s", storyID, resp.Status, bytes.TrimSpace(msg))
+	}
+
+	return nil
 }
 
 func AddCodeReviewSubtask(client *asana.Client, taskID string, prID int, requester *Account, reviewer *Account, dueDate asana.Date, pr *github.PullRequestEvent) (*asana.Task, error) {
@@ -108,14 +151,14 @@ func UpdateCodeReviewSubtask(client *asana.Client, subtask *asana.Task, requeste
 
 // FindCodeReviewSubtask finds the unique subtask for a PR and reviewer.
 // Subtasks are paginated the same way as stories, so scan all pages.
-func FindCodeReviewSubtask(client *asana.Client, taskID string, prNumber int, reviewerLogin string) (*asana.Task, error) {
+func FindCodeReviewSubtask(client *asana.Client, taskID string, prNumber int, reviewerLogin, prURL string) (*asana.Task, error) {
 	prefix := fmt.Sprintf("✍️ Code review: #%d ", prNumber)
 	suffix := " (@" + reviewerLogin + ")"
 
 	var match *asana.Task
 
 	task := &asana.Task{ID: taskID}
-	opts := &asana.Options{Limit: 100}
+	opts := &asana.Options{Limit: 100, Fields: []string{"name", "html_notes"}}
 
 	for {
 		subtasks, nextPage, err := task.Subtasks(client, opts)
@@ -125,6 +168,11 @@ func FindCodeReviewSubtask(client *asana.Client, taskID string, prNumber int, re
 
 		for _, s := range subtasks {
 			if !strings.HasPrefix(s.Name, prefix) || !strings.HasSuffix(s.Name, suffix) {
+				continue
+			}
+
+			// Manually edited subtasks may have lost the PR link; keep matching them by name.
+			if link := linkedPullRequest(s.HTMLNotes); link != "" && link != prURL {
 				continue
 			}
 
@@ -216,6 +264,11 @@ func AddCodeReviewSubtaskComment(client *asana.Client, subtask *asana.Task, requ
 }
 
 func createPullRequestCommentText(requester *Account, pr *github.PullRequestEvent) string {
+	state := pr.PullRequest.GetState()
+	if pr.PullRequest.GetMerged() {
+		state = "merged"
+	}
+
 	return fmt.Sprintf(`<body>📋 <code>[<b>%s</b>] <a href="%s">Pull request #%d: %s</a> by %s
 
 <b>%d</b> changed files (<b>+%d -%d</b>)
@@ -223,7 +276,7 @@ func createPullRequestCommentText(requester *Account, pr *github.PullRequestEven
 
 %s
 </code></body>`,
-		pr.PullRequest.GetState(),
+		state,
 		html.EscapeString(pr.PullRequest.GetHTMLURL()), pr.PullRequest.GetNumber(), html.EscapeString(pr.PullRequest.GetTitle()), requester.GetUserPermalink(),
 		pr.PullRequest.GetChangedFiles(), pr.PullRequest.GetAdditions(), pr.PullRequest.GetDeletions(),
 		getLabelsText(pr),

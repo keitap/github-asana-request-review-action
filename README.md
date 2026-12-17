@@ -8,7 +8,7 @@ This GitHub Action integrates your GitHub pull requests with Asana. When a revie
 
 - **Automatic Subtask Creation**: Creates an Asana subtask for code reviews when a reviewer is assigned on GitHub.
 - **User Mapping**: Maps GitHub users to Asana users.
-- **Task Updates**: Keeps the Asana task updated with the pull request status, including a link to the PR, changed file counts, and labels.
+- **Task Updates**: Adds a separate comment for each PR to the Asana task, with a link to the PR, changed file counts, and labels, and keeps it in sync with the PR's current state on GitHub. The comment is pinned while the PR is open. Merging or closing the PR unpins it and keeps it in the activity feed. Reopening the PR pins it again.
 - **Business Day Calculation**: Sets a due date for the review subtask, skipping weekends and holidays.
 
 ## Workflow
@@ -50,6 +50,8 @@ on:
   pull_request:
     types:
       - opened
+      - closed
+      - reopened
       - edited
       - synchronize
       - review_requested
@@ -72,6 +74,27 @@ jobs:
           ASANA_TOKEN: ${{ secrets.ASANA_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
+
+### Running Events One at a Time (Optional)
+
+Events for the same pull request can run at the same time, so the action may create two comments for one pull request. It unpins the extra comment at the next event of that pull request. To avoid this, queue the runs for each pull request:
+
+```yaml
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+  queue: max
+```
+
+Keep `queue: max`. With the default `queue: single`, a new run cancels the run that is waiting, and the event of the canceled run, such as a submitted review, is lost. Queued runs may start in any order; the action reads the current state of the pull request, so the order does not change the pinned comment.
+
+### Limitations
+
+The action finds the comment for a pull request on the Asana task linked in the current description, by the pull request's URL. The comment stays pinned in these cases; unpin it in Asana:
+
+-   The description no longer links the Asana task, or links another task. The comment on the previously linked task is not updated.
+-   The repository is renamed or transferred. The pull request's URL changes, so the action creates a new comment and new review subtasks.
+-   A pull request with a merge conflict is closed without merging. GitHub does not run `pull_request` workflows for such a pull request.
 
 ## Configuration File
 

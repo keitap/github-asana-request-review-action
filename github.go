@@ -7,15 +7,6 @@ import (
 	"github.com/google/go-github/v74/github"
 )
 
-func getRequestedReviewers(gh *github.Client, owner string, repo string, number int) ([]*github.User, error) {
-	reviewers, _, err := gh.PullRequests.ListReviewers(context.Background(), owner, repo, number, &github.ListOptions{PerPage: 100})
-	if err != nil {
-		return nil, fmt.Errorf("failed to get reviewers: %w", err)
-	}
-
-	return reviewers.Users, nil
-}
-
 func getReviewCommentCount(gh *github.Client, owner string, repo string, number int, reviewID int64) (int, error) {
 	comments, _, err := gh.PullRequests.ListReviewComments(context.Background(), owner, repo, number, reviewID, &github.ListOptions{PerPage: 100})
 	if err != nil {
@@ -23,4 +14,13 @@ func getReviewCommentCount(gh *github.Client, owner string, repo string, number 
 	}
 
 	return len(comments), nil
+}
+
+func getPullRequest(gh *github.Client, owner string, repo string, number int) (*github.PullRequest, error) {
+	pr, _, err := gh.PullRequests.Get(context.Background(), owner, repo, number)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get pull request: %w", err)
+	}
+
+	return pr, nil
 }
