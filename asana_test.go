@@ -336,31 +336,13 @@ func TestFindCodeReviewSubtaskAcrossPages(t *testing.T) {
 	assert.Equal(t, "sub-101", subtask.ID)
 }
 
-func TestUpdateCodeReviewSubtaskReassign(t *testing.T) {
+func TestUpdateCodeReviewSubtaskAssignee(t *testing.T) {
 	tests := []struct {
-		name              string
-		action            string
-		requestedReviewer *github.User
-		reassigned        bool
+		name        string
+		assigneeGID string
 	}{
-		{
-			name:              "review re-requested",
-			action:            "review_requested",
-			requestedReviewer: &github.User{Login: github.Ptr(reviewer.GitHubLogin)},
-			reassigned:        true,
-		},
-		{
-			name:              "review requested from another reviewer",
-			action:            "review_requested",
-			requestedReviewer: &github.User{Login: github.Ptr("another-reviewer")},
-		},
-		{
-			name:              "review request removed",
-			action:            "review_request_removed",
-			requestedReviewer: &github.User{Login: github.Ptr(reviewer.GitHubLogin)},
-		},
-		{name: "pushed", action: "synchronize"},
-		{name: "description edited", action: "edited"},
+		{name: "with assignee", assigneeGID: reviewer.AsanaUserGID},
+		{name: "without assignee"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -376,16 +358,14 @@ func TestUpdateCodeReviewSubtaskReassign(t *testing.T) {
 			})
 
 			pr := loadRequestReviewRequestedEvent()
-			pr.Action = github.Ptr(test.action)
-			pr.RequestedReviewer = test.requestedReviewer
 
-			err := UpdateCodeReviewSubtask(newFakeAsanaClient(t, mux), &asana.Task{ID: "sub-1"}, requester, reviewer, pr)
+			err := UpdateCodeReviewSubtask(newFakeAsanaClient(t, mux), &asana.Task{ID: "sub-1"}, requester, test.assigneeGID, pr)
 			require.NoError(t, err)
 
 			assert.Contains(t, body.Data, "html_notes")
 
-			if test.reassigned {
-				assert.Equal(t, reviewer.AsanaUserGID, body.Data["assignee"])
+			if test.assigneeGID != "" {
+				assert.Equal(t, test.assigneeGID, body.Data["assignee"])
 			} else {
 				assert.NotContains(t, body.Data, "assignee")
 			}

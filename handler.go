@@ -170,7 +170,12 @@ func (h *Handler) upsertReviewer(pr *github.PullRequestEvent, requester *Account
 
 		log.Printf("added code review subtask to feature task: %s", subtask.ID)
 	} else {
-		err := UpdateCodeReviewSubtask(h.ac, subtask, requester, reviewer, pr)
+		assigneeGID, err := h.reRequestedAssignee(pr, reviewer)
+		if err != nil {
+			return fmt.Errorf(": %w", err)
+		}
+
+		err = UpdateCodeReviewSubtask(h.ac, subtask, requester, assigneeGID, pr)
 		if err != nil {
 			return fmt.Errorf(": %w", err)
 		}
@@ -179,6 +184,28 @@ func (h *Handler) upsertReviewer(pr *github.PullRequestEvent, requester *Account
 	}
 
 	return nil
+}
+
+// reRequestedAssignee returns the reviewer's Asana user GID when the event re-requests their review.
+// The event is stale when the job is re-run, so the reviewer must still be requested.
+func (h *Handler) reRequestedAssignee(pr *github.PullRequestEvent, reviewer *Account) (string, error) {
+	if pr.GetAction() != prEventActionReviewRequested ||
+		pr.GetRequestedReviewer().GetLogin() != reviewer.GitHubLogin {
+		return "", nil
+	}
+
+	users, err := getRequestedReviewers(h.gh, pr.GetRepo().GetOwner().GetLogin(), pr.GetRepo().GetName(), pr.GetNumber())
+	if err != nil {
+		return "", fmt.Errorf("check requested reviewers: %w", err)
+	}
+
+	for _, user := range users {
+		if user.GetLogin() == reviewer.GitHubLogin {
+			return reviewer.AsanaUserGID, nil
+		}
+	}
+
+	return "", nil
 }
 
 func (h *Handler) upsertPullRequestComment(taskID string, story *asana.Story, requester *Account, pr *github.PullRequestEvent) error {
