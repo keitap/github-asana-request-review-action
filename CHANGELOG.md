@@ -1,5 +1,44 @@
 # Changelog
 
+## [1.2.0](https://github.com/keitap/github-asana-request-review-action/compare/v1.1.8...v1.2.0) (2026-12-17)
+
+
+### Features
+
+* keep a pinned Asana comment for each pull request ([289d66f](https://github.com/keitap/github-asana-request-review-action/commit/289d66fc82079479d4d2898f8643d0a57b821327))
+* keep a pinned Asana comment for each pull request ([2869d44](https://github.com/keitap/github-asana-request-review-action/commit/2869d44db88bf3b04412d79a77329a1e1e8dde98))
+* reassign review subtask to reviewer when review is re-requested ([28cabf1](https://github.com/keitap/github-asana-request-review-action/commit/28cabf1b9ba336665ca211ab51fa82a0391b399b))
+* reassign review subtask to reviewer when review is re-requested ([8d2f05f](https://github.com/keitap/github-asana-request-review-action/commit/8d2f05f485b8b8697e752cc2277f2b9040e72456))
+
+
+### Bug Fixes
+
+* find review subtask by pull request number and GitHub login ([8c99b71](https://github.com/keitap/github-asana-request-review-action/commit/8c99b71c96947f273e15c63a493ee26d385a2820))
+* reassign the subtask only while the review is still requested ([b54a603](https://github.com/keitap/github-asana-request-review-action/commit/b54a6034edad8af7255537f7e95d9525023a1ba5))
+
+
+### Dependencies
+
+* bump github.com/stretchr/testify from 1.11.1 to 1.12.1 ([0f3e68c](https://github.com/keitap/github-asana-request-review-action/commit/0f3e68caf36fb6fef722a418b3c3721e2b4d9178))
+* bump Go from 1.26 to 1.27 ([#48](https://github.com/keitap/github-asana-request-review-action/issues/48)) ([7155a5b](https://github.com/keitap/github-asana-request-review-action/commit/7155a5bfc28a84c75fbe39dd49548f19094e2142))
+* bump golang from 1.26 to 1.27 ([d1898a9](https://github.com/keitap/github-asana-request-review-action/commit/d1898a9e0e4b32c1bb6aa51ee2003adb5ab59cfd))
+
+
+### CI
+
+* add Dependabot cooldown and silence zizmor self-repository finding ([#50](https://github.com/keitap/github-asana-request-review-action/issues/50)) ([3009af6](https://github.com/keitap/github-asana-request-review-action/commit/3009af63f1dcd2d93c4fa8d70edbcfdc43ffd01e))
+* bump actions/setup-go from 6.5.0 to 7.0.0 ([e550a12](https://github.com/keitap/github-asana-request-review-action/commit/e550a12946187e60b672bac770dd7bf6672e4950))
+* bump actions/setup-go from 6.5.0 to 7.0.0 ([4e9aff2](https://github.com/keitap/github-asana-request-review-action/commit/4e9aff2e39c645a78ed3d54423a39790b80c372a))
+* bump docker/login-action from 4.2.0 to 4.4.0 ([7d439a3](https://github.com/keitap/github-asana-request-review-action/commit/7d439a3a313f802e9e559e4a2b435719dd221e0a))
+* bump docker/login-action from 4.2.0 to 4.4.0 ([c03774e](https://github.com/keitap/github-asana-request-review-action/commit/c03774e6c04c2f3fc1b716a483eddcb12b01b4a6))
+* bump docker/setup-qemu-action from 4.1.0 to 4.2.0 ([667789c](https://github.com/keitap/github-asana-request-review-action/commit/667789c21e7f34eeef351d43f32ef64139dcee87))
+* bump docker/setup-qemu-action from 4.1.0 to 4.2.0 ([d539523](https://github.com/keitap/github-asana-request-review-action/commit/d5395239c252ee99af587259b8b4862c581655f5))
+* bump trufflesecurity/trufflehog from 3.95.8 to 3.95.9 ([1ea5690](https://github.com/keitap/github-asana-request-review-action/commit/1ea56906da60e1961d3d092727931b9bafcca3d7))
+* bump trufflesecurity/trufflehog from 3.95.8 to 3.95.9 ([0e29b1e](https://github.com/keitap/github-asana-request-review-action/commit/0e29b1e9d1eea069df752e86d370f7f71aa5a60e))
+* bump zizmorcore/zizmor-action from 0.5.7 to 0.6.0 ([4a53418](https://github.com/keitap/github-asana-request-review-action/commit/4a53418556f1e6160d9be62fbee0bbffc78f1a58))
+* bump zizmorcore/zizmor-action from 0.5.7 to 0.6.0 ([487ffa6](https://github.com/keitap/github-asana-request-review-action/commit/487ffa63a0c3e6852311f19577f363d75cd8c0f0))
+* lock workflow dependencies with actions.lock ([#49](https://github.com/keitap/github-asana-request-review-action/issues/49)) ([8c1c61b](https://github.com/keitap/github-asana-request-review-action/commit/8c1c61b76e9a0a2a191c2a13f79113665fc7f4da))
+
 ## [1.1.8](https://github.com/keitap/github-asana-request-review-action/compare/v1.1.7...v1.1.8) (2026-07-08)
 
 
