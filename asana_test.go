@@ -337,6 +337,63 @@ func TestFindSubtaskByNameAcrossPages(t *testing.T) {
 	assert.Equal(t, "sub-101", subtask.ID)
 }
 
+func TestUpdateCodeReviewSubtaskReassign(t *testing.T) {
+	tests := []struct {
+		name              string
+		action            string
+		requestedReviewer *github.User
+		reassigned        bool
+	}{
+		{
+			name:              "review re-requested",
+			action:            "review_requested",
+			requestedReviewer: &github.User{Login: github.Ptr(reviewer.GitHubLogin)},
+			reassigned:        true,
+		},
+		{
+			name:              "review requested from another reviewer",
+			action:            "review_requested",
+			requestedReviewer: &github.User{Login: github.Ptr("another-reviewer")},
+		},
+		{
+			name:              "review request removed",
+			action:            "review_request_removed",
+			requestedReviewer: &github.User{Login: github.Ptr(reviewer.GitHubLogin)},
+		},
+		{name: "pushed", action: "synchronize"},
+		{name: "description edited", action: "edited"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var body struct {
+				Data map[string]any `json:"data"`
+			}
+
+			mux := http.NewServeMux()
+			mux.HandleFunc("/tasks/sub-1", func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodPut, r.Method)
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+				writeAsanaPage(t, w, map[string]string{"gid": "sub-1"}, "")
+			})
+
+			pr := loadRequestReviewRequestedEvent()
+			pr.Action = github.Ptr(test.action)
+			pr.RequestedReviewer = test.requestedReviewer
+
+			err := UpdateCodeReviewSubtask(newFakeAsanaClient(t, mux), &asana.Task{ID: "sub-1"}, requester, reviewer, pr)
+			require.NoError(t, err)
+
+			assert.Contains(t, body.Data, "html_notes")
+
+			if test.reassigned {
+				assert.Equal(t, reviewer.AsanaUserGID, body.Data["assignee"])
+			} else {
+				assert.NotContains(t, body.Data, "assignee")
+			}
+		})
+	}
+}
+
 func TestUpdateTaskComment(t *testing.T) {
 	requireAsanaToken(t)
 

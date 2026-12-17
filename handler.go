@@ -170,7 +170,7 @@ func (h *Handler) upsertReviewer(pr *github.PullRequestEvent, requester *Account
 
 		log.Printf("added code review subtask to feature task: %s", subtask.ID)
 	} else {
-		err := UpdateCodeReviewSubtask(h.ac, subtask, requester, pr)
+		err := UpdateCodeReviewSubtask(h.ac, subtask, requester, reviewer, pr)
 		if err != nil {
 			return fmt.Errorf(": %w", err)
 		}

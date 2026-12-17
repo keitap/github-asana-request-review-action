@@ -95,11 +95,16 @@ func AddCodeReviewSubtask(client *asana.Client, taskID string, prID int, request
 	return client.CreateTask(req)
 }
 
-func UpdateCodeReviewSubtask(client *asana.Client, subtask *asana.Task, requester *Account, pr *github.PullRequestEvent) error {
+func UpdateCodeReviewSubtask(client *asana.Client, subtask *asana.Task, requester *Account, reviewer *Account, pr *github.PullRequestEvent) error {
 	update := &asana.UpdateTaskRequest{
 		TaskBase: asana.TaskBase{
 			HTMLNotes: createReviewRequestDescText(requester, pr),
 		},
+	}
+
+	// reassign to reviewer when the review is re-requested.
+	if pr.GetAction() == prEventActionReviewRequested && pr.GetRequestedReviewer().GetLogin() == reviewer.GitHubLogin {
+		update.Assignee = reviewer.AsanaUserGID
 	}
 
 	return subtask.Update(client, update)
