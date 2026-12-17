@@ -393,7 +393,7 @@ func TestUpdatePullRequestComment(t *testing.T) {
 func fetchStoryPinned(t *testing.T, c *asana.Client, storyID string) bool {
 	t.Helper()
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, c.BaseURL.JoinPath("stories", storyID).String()+"?opt_fields=is_pinned", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, c.BaseURL.JoinPath("stories", url.PathEscape(storyID)).String()+"?opt_fields=is_pinned", nil)
 	require.NoError(t, err)
 
 	resp, err := c.HTTPClient.Do(req)
