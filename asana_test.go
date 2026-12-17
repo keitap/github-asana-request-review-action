@@ -21,7 +21,6 @@ const (
 	storyID                   = "1209537017377484"
 	emptyTaskID               = "1209536608330908"
 	hasSignatureCommentTaskID = "1209536608330906"
-	hasSubtaskTaskID          = "1209536608330912"
 )
 
 var (
@@ -309,7 +308,7 @@ func TestFindTaskCommentAcrossPages(t *testing.T) {
 	}
 }
 
-func TestFindSubtaskByNameAcrossPages(t *testing.T) {
+func TestFindCodeReviewSubtaskAcrossPages(t *testing.T) {
 	fillerPage := make([]map[string]string, 100)
 	for i := range fillerPage {
 		fillerPage[i] = map[string]string{"gid": fmt.Sprintf("sub-%d", i), "name": fmt.Sprintf("subtask %d", i)}
@@ -331,10 +330,47 @@ func TestFindSubtaskByNameAcrossPages(t *testing.T) {
 
 	c := newFakeAsanaClient(t, mux)
 
-	subtask, err := FindSubtaskByName(c, "42", "@keitap")
+	subtask, err := FindCodeReviewSubtask(c, "42", 123, "keitap")
 	require.NoError(t, err)
 	require.NotNil(t, subtask)
 	assert.Equal(t, "sub-101", subtask.ID)
+}
+
+func TestUpdateCodeReviewSubtaskAssignee(t *testing.T) {
+	tests := []struct {
+		name        string
+		assigneeGID string
+	}{
+		{name: "with assignee", assigneeGID: reviewer.AsanaUserGID},
+		{name: "without assignee"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var body struct {
+				Data map[string]any `json:"data"`
+			}
+
+			mux := http.NewServeMux()
+			mux.HandleFunc("/tasks/sub-1", func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodPut, r.Method)
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+				writeAsanaPage(t, w, map[string]string{"gid": "sub-1"}, "")
+			})
+
+			pr := loadRequestReviewRequestedEvent()
+
+			err := UpdateCodeReviewSubtask(newFakeAsanaClient(t, mux), &asana.Task{ID: "sub-1"}, requester, test.assigneeGID, pr)
+			require.NoError(t, err)
+
+			assert.Contains(t, body.Data, "html_notes")
+
+			if test.assigneeGID != "" {
+				assert.Equal(t, test.assigneeGID, body.Data["assignee"])
+			} else {
+				assert.NotContains(t, body.Data, "assignee")
+			}
+		})
+	}
 }
 
 func TestUpdateTaskComment(t *testing.T) {
@@ -366,6 +402,13 @@ func TestCodeReviewSubtask(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("FindCodeReviewSubtask", func(t *testing.T) {
+		found, err := FindCodeReviewSubtask(c, createTask(), 123, reviewer.GitHubLogin)
+		require.NoError(t, err)
+		require.NotNil(t, found)
+		assert.Equal(t, subtask.ID, found.ID)
+	})
+
 	t.Run("AddCodeReviewSubtaskComment", func(t *testing.T) {
 		pr := loadRequestReviewSubmittedEvent()
 
@@ -386,28 +429,48 @@ func TestCodeReviewSubtask(t *testing.T) {
 	})
 }
 
-func TestFindSubtaskByName(t *testing.T) {
-	requireAsanaToken(t)
-
-	c := asana.NewClientWithAccessToken(asanaToken)
-
-	pr := loadRequestReviewRequestedEvent()
-
-	githubReviewerLogin := pr.PullRequest.RequestedReviewers[0].GetLogin()
+func TestFindCodeReviewSubtask(t *testing.T) {
+	const reviewSubtask = "✍️ Code review: #123 Keita Kitamura (@keitap)"
 
 	tests := []struct {
-		name     string
-		taskID   string
-		expected bool
+		name       string
+		subtasks   []string
+		expectedID string
+		wantErr    bool
 	}{
-		{name: "has subtask", taskID: hasSubtaskTaskID, expected: true},
-		{name: "no subtask", taskID: emptyTaskID, expected: false},
+		{name: "manual subtask before the review subtask", subtasks: []string{"Keita KitamuraとQA確認", reviewSubtask}, expectedID: "sub-1"},
+		{name: "another pull request", subtasks: []string{"✍️ Code review: #1234 Keita Kitamura (@keitap)"}},
+		{name: "another reviewer", subtasks: []string{"✍️ Code review: #123 Keita Kitamura (@keitap-2nd)"}},
+		{name: "reviewer renamed in Asana", subtasks: []string{"✍️ Code review: #123 Kitamura Keita (@keitap)"}, expectedID: "sub-0"},
+		{name: "multiple review subtasks", subtasks: []string{reviewSubtask, reviewSubtask}, wantErr: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			subtask, err := FindSubtaskByName(c, test.taskID, githubReviewerLogin)
+			page := make([]map[string]string, len(test.subtasks))
+			for i, name := range test.subtasks {
+				page[i] = map[string]string{"gid": fmt.Sprintf("sub-%d", i), "name": name}
+			}
+
+			mux := http.NewServeMux()
+			mux.HandleFunc("/tasks/42/subtasks", func(w http.ResponseWriter, r *http.Request) {
+				writeAsanaPage(t, w, page, "")
+			})
+
+			subtask, err := FindCodeReviewSubtask(newFakeAsanaClient(t, mux), "42", 123, "keitap")
+			if test.wantErr {
+				require.Error(t, err)
+
+				return
+			}
+
 			require.NoError(t, err)
-			assert.Equal(t, test.expected, subtask != nil)
+
+			if test.expectedID == "" {
+				assert.Nil(t, subtask)
+			} else {
+				require.NotNil(t, subtask)
+				assert.Equal(t, test.expectedID, subtask.ID)
+			}
 		})
 	}
 }
