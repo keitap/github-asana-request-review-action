@@ -1,0 +1,23 @@
+name: actions-lock
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions: {}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.0
+        with:
+          persist-credentials: false
+      # Pin verify/vX.Y.Z, not vX.Y.Z: the plain release tag runs the
+      # previous CLI release by default.
+      # https://github.com/github/gh-actions-lock/blob/main/verify/README.md
+      - uses: github/gh-actions-lock@verify/v0.5.1
