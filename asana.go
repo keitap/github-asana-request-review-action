@@ -203,35 +203,34 @@ func buildReviewCommentHTML(reviewURL string, reviewState string, reviewerPermal
 		stateText = "Commented"
 	case "changes_requested":
 		stateEmoji = "❗️"
-		stateText = "Changes Requested"
+		stateText = "Changes requested"
 	}
 
-	statusLine := fmt.Sprintf("%s %s", stateEmoji, stateText)
+	link := html.EscapeString(reviewURL)
+	htmlText := fmt.Sprintf(`<body>%s <strong>%s</strong>`, stateEmoji, stateText)
+
+	// Not at the end of the line: an approval with comments must not read as a plain approval at a glance.
 	if commentCount > 0 {
-		label := "comments"
+		comments := fmt.Sprintf("%d comments", commentCount)
 		if commentCount == 1 {
-			label = "comment"
+			comments = "1 comment"
 		}
 
 		// avoid doubling the comment emoji when the state itself is "commented".
-		commentEmoji := "💬"
-		if stateEmoji == commentEmoji {
-			commentEmoji = ""
+		if reviewState != "commented" {
+			comments = "💬 " + comments
 		}
 
-		statusLine = fmt.Sprintf("%s%s %s with %d %s", stateEmoji, commentEmoji, stateText, commentCount, label)
+		htmlText += fmt.Sprintf(` · <a href="%s">%s</a> by %s`, link, comments, reviewerPermalink)
+	} else {
+		htmlText += fmt.Sprintf(` by %s · <a href="%s">View review</a>`, reviewerPermalink, link)
 	}
-
-	htmlText := fmt.Sprintf(`<body><a href="%s"><b>%s</b></a>: reviewed by %s`,
-		html.EscapeString(reviewURL), statusLine, reviewerPermalink)
 
 	if body := strings.TrimSpace(reviewBody); body != "" {
-		htmlText += "\n" + html.EscapeString(body)
+		htmlText += "<blockquote>" + html.EscapeString(body) + "</blockquote>"
 	}
 
-	htmlText += `</body>`
-
-	return htmlText
+	return htmlText + `</body>`
 }
 
 func AddCodeReviewSubtaskComment(client *asana.Client, subtask *asana.Task, requester *Account, reviewer *Account, pr *github.PullRequestReviewEvent, commentCount int) (*asana.Story, error) {
@@ -264,24 +263,35 @@ func AddCodeReviewSubtaskComment(client *asana.Client, subtask *asana.Task, requ
 }
 
 func createPullRequestCommentText(requester *Account, pr *github.PullRequestEvent) string {
-	state := pr.PullRequest.GetState()
-	if pr.PullRequest.GetMerged() {
-		state = "merged"
+	details := fmt.Sprintf(`by %s · <strong>%d</strong> changed files (+%d -%d)`,
+		requester.GetUserPermalink(), pr.PullRequest.GetChangedFiles(), pr.PullRequest.GetAdditions(), pr.PullRequest.GetDeletions())
+
+	if names := labelNames(pr); len(names) > 0 {
+		details += " · #<strong>" + strings.Join(names, "</strong> #<strong>") + "</strong>"
 	}
 
-	return fmt.Sprintf(`<body>📋 <code>[<b>%s</b>] <a href="%s">Pull request #%d: %s</a> by %s
-
-<b>%d</b> changed files (<b>+%d -%d</b>)
+	return fmt.Sprintf(`<body>%s: <a href="%s">#%d %s</a>
 %s
-
-%s
-</code></body>`,
-		state,
-		html.EscapeString(pr.PullRequest.GetHTMLURL()), pr.PullRequest.GetNumber(), html.EscapeString(pr.PullRequest.GetTitle()), requester.GetUserPermalink(),
-		pr.PullRequest.GetChangedFiles(), pr.PullRequest.GetAdditions(), pr.PullRequest.GetDeletions(),
-		getLabelsText(pr),
+%s</body>`,
+		pullRequestBadge(pr.PullRequest),
+		html.EscapeString(pr.PullRequest.GetHTMLURL()), pr.PullRequest.GetNumber(), html.EscapeString(pr.PullRequest.GetTitle()),
+		details,
 		signature,
 	)
+}
+
+// pullRequestBadge uses the colors GitHub gives each pull request state.
+func pullRequestBadge(pr *github.PullRequest) string {
+	switch {
+	case pr.GetMerged():
+		return "🟣 <strong>Merged</strong>"
+	case pr.GetState() == "closed":
+		return "🔴 <strong>Closed</strong>"
+	case pr.GetDraft():
+		return "⚪ <strong>Draft</strong>"
+	default:
+		return "🟢 <strong>Open</strong>"
+	}
 }
 
 func createReviewRequestDescText(requester *Account, pr *github.PullRequestEvent) string {
@@ -299,16 +309,22 @@ Could you please review a pull request ❤️
 }
 
 func getLabelsText(pr *github.PullRequestEvent) string {
-	labels := make([]string, 0, len(pr.PullRequest.Labels))
-	for _, l := range pr.PullRequest.Labels {
-		labels = append(labels, fmt.Sprintf("#<b>%s</b>", html.EscapeString(l.GetName())))
-	}
-
-	if len(labels) == 0 {
+	names := labelNames(pr)
+	if len(names) == 0 {
 		return ""
 	}
 
-	sort.Strings(labels)
+	return "Labels: #<b>" + strings.Join(names, "</b>, #<b>") + "</b>"
+}
 
-	return "Labels: " + strings.Join(labels, ", ")
+// labelNames returns the escaped label names of the pull request in alphabetical order.
+func labelNames(pr *github.PullRequestEvent) []string {
+	names := make([]string, 0, len(pr.PullRequest.Labels))
+	for _, l := range pr.PullRequest.Labels {
+		names = append(names, html.EscapeString(l.GetName()))
+	}
+
+	sort.Strings(names)
+
+	return names
 }

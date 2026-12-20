@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 
 	"bitbucket.org/mikehouston/asana-go"
@@ -437,7 +438,7 @@ func pinnedPREvent(action, state string) *github.PullRequestEvent {
 	}
 }
 
-var commentStatus = regexp.MustCompile(`\[<b>(\w+)</b>\]`)
+var commentStatus = regexp.MustCompile(`^<body>\S+ <strong>(\w+)</strong>:`)
 
 func failOnRequest(t *testing.T, service string) http.Handler {
 	t.Helper()
@@ -488,11 +489,11 @@ func serveTaskStories(t *testing.T, pages [][]map[string]any, failStatus int) *s
 
 		html, _ := body.Data["html_text"].(string)
 		assert.Contains(t, html, pinnedPRURL)
-		assert.Contains(t, html, "Pull request #1: title</a>", "the comment shows the live title, not the payload's")
+		assert.Contains(t, html, "#1 title</a>", "the comment shows the live title, not the payload's")
 
 		status := ""
 		if m := commentStatus.FindStringSubmatch(html); m != nil {
-			status = m[1]
+			status = strings.ToLower(m[1])
 		}
 
 		sw.got = append(sw.got, asanaWrite{Method: r.Method, Path: r.URL.Path, Pinned: body.Data["is_pinned"], Status: status})

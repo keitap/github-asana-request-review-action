@@ -146,16 +146,57 @@ func TestParseAsanaTaskLink(t *testing.T) {
 	}
 }
 
-func commentHTML(status, suffix string) string {
-	reviewURL := "https://github.com/owner/repo/pull/1#pullrequestreview-123"
-	reviewerPermalink := `<a data-asana-gid="12345"/>`
+func TestCreatePullRequestCommentText(t *testing.T) {
+	requester := &Account{Name: "Requester", AsanaUserGID: "1", GitHubLogin: "requester"}
+	pr := func(state string, draft, merged bool, labels ...string) *github.PullRequestEvent {
+		ls := make([]*github.Label, 0, len(labels))
+		for _, l := range labels {
+			ls = append(ls, &github.Label{Name: github.Ptr(l)})
+		}
 
-	return `<body><a href="` + reviewURL + `"><b>` + status + `</b></a>: reviewed by ` + reviewerPermalink + suffix + `</body>`
+		return &github.PullRequestEvent{PullRequest: &github.PullRequest{
+			Number: github.Ptr(47), Title: github.Ptr("feat: <b>bold</b> & more"), HTMLURL: github.Ptr("https://github.com/owner/repo/pull/47"),
+			State: github.Ptr(state), Draft: github.Ptr(draft), Merged: github.Ptr(merged),
+			ChangedFiles: github.Ptr(6), Additions: github.Ptr(553), Deletions: github.Ptr(117), Labels: ls,
+		}}
+	}
+	comment := func(state, labels string) string {
+		return "<body>" + state + `: <a href="https://github.com/owner/repo/pull/47">#47 feat: &lt;b&gt;bold&lt;/b&gt; &amp; more</a>` + "\n" +
+			`by <a data-asana-gid="1"/> · <strong>6</strong> changed files (+553 -117)` + labels + "\n" +
+			"#github-asana-request-review</body>"
+	}
+
+	tests := []struct {
+		name     string
+		pr       *github.PullRequestEvent
+		expected string
+	}{
+		{"open", pr("open", false, false), comment("🟢 <strong>Open</strong>", "")},
+		{"draft", pr("open", true, false), comment("⚪ <strong>Draft</strong>", "")},
+		{"merged", pr("closed", false, true), comment("🟣 <strong>Merged</strong>", "")},
+		{"closed without merging", pr("closed", false, false), comment("🔴 <strong>Closed</strong>", "")},
+		{"closed draft", pr("closed", true, false), comment("🔴 <strong>Closed</strong>", "")},
+		{"labels sorted and separated by spaces", pr("open", false, false, "enhancement", "bug"), comment("🟢 <strong>Open</strong>", " · #<strong>bug</strong> #<strong>enhancement</strong>")},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := createPullRequestCommentText(requester, test.pr)
+			assert.Equal(t, test.expected, got)
+			assert.Equal(t, "https://github.com/owner/repo/pull/47", linkedPullRequest(got), "the pull request link comes first")
+		})
+	}
 }
 
 func TestBuildReviewCommentHTML(t *testing.T) {
 	reviewURL := "https://github.com/owner/repo/pull/1#pullrequestreview-123"
 	reviewerPermalink := `<a data-asana-gid="12345"/>`
+	withComments := func(state, comments, quote string) string {
+		return `<body>` + state + ` · <a href="` + reviewURL + `">` + comments + `</a> by ` + reviewerPermalink + quote + `</body>`
+	}
+	withoutComments := func(state, quote string) string {
+		return `<body>` + state + ` by ` + reviewerPermalink + ` · <a href="` + reviewURL + `">View review</a>` + quote + `</body>`
+	}
+	approved := "✅ <strong>Approved</strong>"
 
 	tests := []struct {
 		name         string
@@ -163,21 +204,21 @@ func TestBuildReviewCommentHTML(t *testing.T) {
 		commentCount int
 		expected     string
 	}{
-		{"approved without comments", "approved", "", 0, commentHTML("✅ Approved", "")},
-		{"approved with multiple comments", "approved", "", 3, commentHTML("✅💬 Approved with 3 comments", "")},
-		{"approved with single comment", "approved", "", 1, commentHTML("✅💬 Approved with 1 comment", "")},
-		{"approved with body and comments", "approved", "LGTM!", 3, commentHTML("✅💬 Approved with 3 comments", "\nLGTM!")},
-		{"approved with body only", "approved", "LGTM!", 0, commentHTML("✅ Approved", "\nLGTM!")},
-		{"changes_requested with comments", "changes_requested", "Please fix", 2, commentHTML("❗️💬 Changes Requested with 2 comments", "\nPlease fix")},
-		{"commented with single comment", "commented", "", 1, commentHTML("💬 Commented with 1 comment", "")},
-		{"commented with multiple comments", "commented", "", 5, commentHTML("💬 Commented with 5 comments", "")},
-		{"body with whitespace is trimmed", "approved", "  LGTM!  ", 0, commentHTML("✅ Approved", "\nLGTM!")},
-		{"body with markdown blockquote is escaped", "approved", "> quoted", 0, commentHTML("✅ Approved", "\n&gt; quoted")},
-		{"body with html special chars is escaped", "approved", `a <b> & "c"`, 0, commentHTML("✅ Approved", "\na &lt;b&gt; &amp; &#34;c&#34;")},
+		{"approved without comments", "approved", "", 0, withoutComments(approved, "")},
+		{"approved with multiple comments", "approved", "", 3, withComments(approved, "💬 3 comments", "")},
+		{"approved with single comment", "approved", "", 1, withComments(approved, "💬 1 comment", "")},
+		{"approved with body and comments", "approved", "LGTM!", 3, withComments(approved, "💬 3 comments", "<blockquote>LGTM!</blockquote>")},
+		{"approved with body only", "approved", "LGTM!", 0, withoutComments(approved, "<blockquote>LGTM!</blockquote>")},
+		{"changes_requested with comments", "changes_requested", "Please fix", 2, withComments("❗️ <strong>Changes requested</strong>", "💬 2 comments", "<blockquote>Please fix</blockquote>")},
+		{"commented with single comment shows the comment emoji once", "commented", "", 1, withComments("💬 <strong>Commented</strong>", "1 comment", "")},
+		{"commented with multiple comments shows the comment emoji once", "commented", "", 5, withComments("💬 <strong>Commented</strong>", "5 comments", "")},
+		{"body with whitespace is trimmed", "approved", "  LGTM!  ", 0, withoutComments(approved, "<blockquote>LGTM!</blockquote>")},
+		{"body with markdown blockquote is escaped", "approved", "> quoted", 0, withoutComments(approved, "<blockquote>&gt; quoted</blockquote>")},
+		{"body with html special chars is escaped", "approved", `a <b> & "c"`, 0, withoutComments(approved, "<blockquote>a &lt;b&gt; &amp; &#34;c&#34;</blockquote>")},
 		{
 			"approved with comments and multiline blockquote body",
 			"approved", "> quoted line from a previous comment\n\nPlease keep a record of the source in the PR.", 3,
-			commentHTML("✅💬 Approved with 3 comments", "\n&gt; quoted line from a previous comment\n\nPlease keep a record of the source in the PR."),
+			withComments(approved, "💬 3 comments", "<blockquote>&gt; quoted line from a previous comment\n\nPlease keep a record of the source in the PR.</blockquote>"),
 		},
 	}
 	for _, test := range tests {
