@@ -24,7 +24,7 @@ workflows:
         - 'zizmorcore/zizmor-action@v0.9.2'
     '.github/workflows/test.yml':
         - 'actions/checkout@v7.0.0'
-        - 'actions/setup-go@v7.0.0'
+        - 'actions/setup-go@v7.1.0'
 dependencies:
     'actions/checkout@v4.1.1':
         ref: 'v4.1.1'
@@ -41,9 +41,9 @@ dependencies:
         commit: 'sha1-0c52d547c9bc32b1aa3301fd7a9cb496313a4491'
         owner_id: 44036562
         repo_id: 192624594
-    'actions/setup-go@v7.0.0':
-        ref: 'v7.0.0'
-        commit: 'sha1-b7ad1dad31e06c5925ef5d2fc7ad053ef454303e'
+    'actions/setup-go@v7.1.0':
+        ref: 'v7.1.0'
+        commit: 'sha1-d8cbb8045d7f43706b9177cceb36c1f91a6644d5'
         owner_id: 44036562
         repo_id: 192624594
     'docker/build-push-action@v7.3.0':
