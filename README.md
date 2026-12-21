@@ -9,6 +9,7 @@ This GitHub Action integrates your GitHub pull requests with Asana. When a revie
 - **Automatic Subtask Creation**: Creates an Asana subtask for code reviews when a reviewer is assigned on GitHub.
 - **User Mapping**: Maps GitHub users to Asana users.
 - **Task Updates**: Adds a separate comment for each PR to the Asana task, with a link to the PR, changed file counts, and labels, and keeps it in sync with the PR's current state on GitHub. The comment starts with the PR's state in GitHub's colors: 🟢 Open, ⚪ Draft, 🟣 Merged, or 🔴 Closed. The comment is pinned while the PR is open. Merging or closing the PR unpins it and keeps it in the activity feed. Reopening the PR pins it again.
+- **Review Updates**: Posts each submitted review on the reviewer's subtask and assigns the subtask back to the requester. An approval without a review body or line comments completes the subtask; any other review reopens it, and re-requesting the review reopens it and assigns it to the reviewer again. Set `complete_subtask_on_approve: false` to leave the subtask open.
 - **Business Day Calculation**: Sets a due date for the review subtask, skipping weekends and holidays.
 
 ## Workflow
@@ -108,6 +109,9 @@ Here is an example of the configuration file:
 # Number of business days until the review is due.
 due_date: 1
 
+# Complete the review subtask when the reviewer approves without a review body or line comments.
+complete_subtask_on_approve: true
+
 # A list of holidays to exclude from due date calculations.
 # Format is YYYY-MM-DD.
 holidays:
@@ -124,6 +128,7 @@ accounts:
 ### Configuration Options
 
 -   `due_date` (integer): The number of business days to add to the current date to set the due date for the review subtask. Defaults to `1`.
+-   `complete_subtask_on_approve` (boolean): Completes the review subtask when the reviewer approves without a review body or line comments, and reopens it on any other review. Defaults to `true`. When `false`, the action does not change whether a subtask is complete, except that re-requesting a review reopens it.
 -   `holidays` (map): A map of dates in `YYYY-MM-DD` format to `true`. These dates will be excluded when calculating the due date.
 -   `accounts` (map): A map where the keys are GitHub usernames and the values are the corresponding Asana User GIDs. This is used to assign the subtask to the correct user in Asana.
 

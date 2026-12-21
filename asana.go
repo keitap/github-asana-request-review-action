@@ -146,6 +146,10 @@ func UpdateCodeReviewSubtask(client *asana.Client, subtask *asana.Task, requeste
 		},
 	}
 
+	if assigneeGID != "" {
+		update.Completed = new(false)
+	}
+
 	return subtask.Update(client, update)
 }
 
@@ -233,7 +237,7 @@ func buildReviewCommentHTML(reviewURL string, reviewState string, reviewerPermal
 	return htmlText + `</body>`
 }
 
-func AddCodeReviewSubtaskComment(client *asana.Client, subtask *asana.Task, requester *Account, reviewer *Account, pr *github.PullRequestReviewEvent, commentCount int) (*asana.Story, error) {
+func AddCodeReviewSubtaskComment(client *asana.Client, subtask *asana.Task, requester *Account, reviewer *Account, pr *github.PullRequestReviewEvent, commentCount int, completed *bool) (*asana.Story, error) {
 	htmlText := buildReviewCommentHTML(
 		pr.Review.GetHTMLURL(),
 		pr.Review.GetState(),
@@ -252,12 +256,17 @@ func AddCodeReviewSubtaskComment(client *asana.Client, subtask *asana.Task, requ
 	// reassign to requester.
 	err = subtask.Update(client, &asana.UpdateTaskRequest{
 		Assignee: requester.AsanaUserGID,
+		TaskBase: asana.TaskBase{Completed: completed},
 	})
 	if err != nil {
 		return nil, err
 	}
 
 	log.Printf("subtask is updated to assignee:%s, status:%s", requester.Name, pr.Review.GetState())
+
+	if completed != nil {
+		log.Printf("subtask is updated to completed:%t", *completed)
+	}
 
 	return story, nil
 }
