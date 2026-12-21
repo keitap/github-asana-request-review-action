@@ -2,6 +2,7 @@ package githubasana
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -204,6 +205,89 @@ func TestHandler_upsertReviewerReassign(t *testing.T) {
 				assert.Equal(t, reviewer.AsanaUserGID, body.Data["assignee"])
 			} else {
 				assert.NotContains(t, body.Data, "assignee")
+			}
+		})
+	}
+}
+
+// serveReviewSubtask serves the review subtask of the approved review fixture,
+// and records whether a review was posted and the fields of the subtask update.
+func serveReviewSubtask(t *testing.T) (mux *http.ServeMux, update map[string]any, posted *bool) {
+	t.Helper()
+
+	update = map[string]any{}
+	posted = new(false)
+
+	mux = http.NewServeMux()
+	mux.HandleFunc("GET /users/"+requester.AsanaUserGID, func(w http.ResponseWriter, r *http.Request) {
+		writeAsanaPage(t, w, map[string]string{"gid": requester.AsanaUserGID, "name": requester.Name}, "")
+	})
+	mux.HandleFunc("GET /tasks/1162650948650897/subtasks", func(w http.ResponseWriter, r *http.Request) {
+		writeAsanaPage(t, w, []map[string]string{{"gid": "sub-1", "name": "✍️ Code review: #1 Reviewer (@keitap-2nd)"}}, "")
+	})
+	mux.HandleFunc("POST /tasks/sub-1/stories", func(w http.ResponseWriter, r *http.Request) {
+		*posted = true
+		writeAsanaPage(t, w, map[string]string{"gid": "story-1"}, "")
+	})
+	mux.HandleFunc("PUT /tasks/sub-1", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Data map[string]any `json:"data"`
+		}
+
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		maps.Copy(update, body.Data)
+		writeAsanaPage(t, w, map[string]string{"gid": "sub-1"}, "")
+	})
+
+	return mux, update, posted
+}
+
+func TestPullRequestReviewEventCompletesSubtask(t *testing.T) {
+	tests := []struct {
+		name         string
+		state        string
+		body         string
+		commentCount int
+		disabled     bool
+		completed    any
+	}{
+		{name: "approved without body or line comments", state: "approved", completed: true},
+		{name: "approved with a blank body", state: "approved", body: " \r\n", completed: true},
+		{name: "approved with a body", state: "approved", body: "LGTM!", completed: false},
+		{name: "approved with a line comment", state: "approved", commentCount: 1, completed: false},
+		{name: "commented", state: "commented", completed: false},
+		{name: "changes requested", state: "changes_requested", body: "Please fix.", completed: false},
+		{name: "approved while disabled", state: "approved", disabled: true},
+		{name: "commented while disabled", state: "commented", body: "Why?", disabled: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			asanaMux, update, posted := serveReviewSubtask(t)
+
+			githubMux := http.NewServeMux()
+			githubMux.HandleFunc("GET /repos/keitap/github-actions-test/pulls/1/reviews/649302993/comments", func(w http.ResponseWriter, r *http.Request) {
+				assert.NoError(t, json.NewEncoder(w).Encode(make([]github.PullRequestComment, test.commentCount)))
+			})
+
+			pr := loadRequestReviewSubmittedEvent()
+			pr.Review.State = github.Ptr(test.state)
+			pr.Review.Body = github.Ptr(test.body)
+
+			conf, err := LoadConfig(nil)
+			require.NoError(t, err)
+			conf.CompleteSubtaskOnApprove = !test.disabled
+			conf.Accounts = map[GithubLogin]AsanaGID{"keitap": requester.AsanaUserGID}
+
+			h := NewHandler(conf, newFakeAsanaClient(t, asanaMux), newFakeGitHubClient(t, githubMux))
+			require.NoError(t, h.handlePullRequestReviewEvent(pr))
+
+			assert.True(t, *posted)
+			assert.Equal(t, requester.AsanaUserGID, update["assignee"])
+
+			if test.disabled {
+				assert.NotContains(t, update, "completed")
+			} else {
+				assert.Equal(t, test.completed, update["completed"])
 			}
 		})
 	}

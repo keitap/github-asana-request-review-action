@@ -9,15 +9,17 @@ type (
 )
 
 type Config struct {
-	DueDate  int                      `yaml:"due_date"`
-	Holidays map[string]bool          `yaml:"holidays"`
-	Accounts map[GithubLogin]AsanaGID `yaml:"accounts"`
+	DueDate                  int                      `yaml:"due_date"`
+	CompleteSubtaskOnApprove bool                     `yaml:"complete_subtask_on_approve"`
+	Holidays                 map[string]bool          `yaml:"holidays"`
+	Accounts                 map[GithubLogin]AsanaGID `yaml:"accounts"`
 }
 
 func LoadConfig(data []byte) (*Config, error) {
 	c := &Config{
-		DueDate:  1,
-		Holidays: map[string]bool{},
+		DueDate:                  1,
+		CompleteSubtaskOnApprove: true,
+		Holidays:                 map[string]bool{},
 	}
 
 	err := yaml.Unmarshal(data, c)

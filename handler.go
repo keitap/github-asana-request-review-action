@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strings"
 	"time"
 
 	"bitbucket.org/mikehouston/asana-go"
@@ -302,7 +303,7 @@ func (h *Handler) handlePullRequestReviewEvent(pr *github.PullRequestReviewEvent
 		return fmt.Errorf(": %w", err)
 	}
 
-	_, err = AddCodeReviewSubtaskComment(h.ac, subtask, requester, reviewer, pr, commentCount)
+	_, err = AddCodeReviewSubtaskComment(h.ac, subtask, requester, reviewer, pr, commentCount, h.subtaskCompletion(pr.Review, commentCount))
 	if err != nil {
 		return fmt.Errorf(": %w", err)
 	}
@@ -310,6 +311,14 @@ func (h *Handler) handlePullRequestReviewEvent(pr *github.PullRequestReviewEvent
 	log.Printf("review is submitted by reviewer: %s state: %s comments: %d", reviewer.Name, pr.Review.GetState(), commentCount)
 
 	return nil
+}
+
+func (h *Handler) subtaskCompletion(review *github.PullRequestReview, commentCount int) *bool {
+	if !h.conf.CompleteSubtaskOnApprove {
+		return nil
+	}
+
+	return new(review.GetState() == "approved" && strings.TrimSpace(review.GetBody()) == "" && commentCount == 0)
 }
 
 // getAssigneeOrRequester retrieves the assignee or requester for the given pull request review event.

@@ -423,8 +423,10 @@ func TestUpdateCodeReviewSubtaskAssignee(t *testing.T) {
 
 			if test.assigneeGID != "" {
 				assert.Equal(t, test.assigneeGID, body.Data["assignee"])
+				assert.Equal(t, false, body.Data["completed"])
 			} else {
 				assert.NotContains(t, body.Data, "assignee")
+				assert.NotContains(t, body.Data, "completed")
 			}
 		})
 	}
@@ -520,7 +522,7 @@ func TestCodeReviewSubtask(t *testing.T) {
 	t.Run("AddCodeReviewSubtaskComment", func(t *testing.T) {
 		pr := loadRequestReviewSubmittedEvent()
 
-		_, err := AddCodeReviewSubtaskComment(c, subtask, requester, reviewer, pr, 3)
+		_, err := AddCodeReviewSubtaskComment(c, subtask, requester, reviewer, pr, 3, nil)
 		require.NoError(t, err)
 	})
 
@@ -532,7 +534,7 @@ func TestCodeReviewSubtask(t *testing.T) {
 		// Posting it to Asana verifies the escaped html_text renders correctly.
 		pr.Review.Body = github.Ptr("> quoted line from a previous comment\n\nPlease keep a record of the source in the PR.")
 
-		_, err := AddCodeReviewSubtaskComment(c, subtask, requester, reviewer, pr, 3)
+		_, err := AddCodeReviewSubtaskComment(c, subtask, requester, reviewer, pr, 3, nil)
 		require.NoError(t, err)
 	})
 
@@ -540,9 +542,47 @@ func TestCodeReviewSubtask(t *testing.T) {
 		pr := loadRequestReviewSubmittedEvent()
 		pr.Review.Body = github.Ptr(specialChars)
 
-		story, err := AddCodeReviewSubtaskComment(c, subtask, requester, reviewer, pr, 0)
+		story, err := AddCodeReviewSubtaskComment(c, subtask, requester, reviewer, pr, 0, nil)
 		require.NoError(t, err)
 		assert.Contains(t, html.UnescapeString(fetchStory(t, c, story.ID).HTMLText), "<blockquote>"+specialChars+"</blockquote>")
+	})
+}
+
+func TestCodeReviewSubtaskCompletion(t *testing.T) {
+	requireAsanaToken(t)
+
+	c := asana.NewClientWithAccessToken(asanaToken)
+
+	subtask, err := AddCodeReviewSubtask(c, createTask(), 124, requester, reviewer, asana.Date(time.Now().AddDate(0, 0, 3)), loadRequestReviewRequestedEvent())
+	require.NoError(t, err)
+
+	t.Run("AddCodeReviewSubtaskComment completes the subtask", func(t *testing.T) {
+		pr := loadRequestReviewSubmittedEvent()
+		pr.Review.Body = github.Ptr("")
+
+		_, err := AddCodeReviewSubtaskComment(c, subtask, requester, reviewer, pr, 0, new(true))
+		require.NoError(t, err)
+
+		fetched := &asana.Task{ID: subtask.ID}
+		require.NoError(t, fetched.Fetch(c))
+		assert.True(t, *fetched.Completed)
+	})
+
+	t.Run("FindCodeReviewSubtask finds a completed subtask", func(t *testing.T) {
+		found, err := FindCodeReviewSubtask(c, createTask(), 124, reviewer.GitHubLogin, loadRequestReviewRequestedEvent().PullRequest.GetHTMLURL())
+		require.NoError(t, err)
+		require.NotNil(t, found)
+		assert.Equal(t, subtask.ID, found.ID)
+	})
+
+	t.Run("UpdateCodeReviewSubtask reopens a re-requested subtask", func(t *testing.T) {
+		err := UpdateCodeReviewSubtask(c, subtask, requester, reviewer.AsanaUserGID, loadRequestReviewRequestedEvent())
+		require.NoError(t, err)
+
+		fetched := &asana.Task{ID: subtask.ID}
+		require.NoError(t, fetched.Fetch(c))
+		assert.False(t, *fetched.Completed)
+		assert.Equal(t, reviewer.AsanaUserGID, fetched.Assignee.ID)
 	})
 }
 
