@@ -2,6 +2,9 @@ name: 'GitHub and Asana Pull Request Task integration.'
 description: 'When a reviewer is assigned on GitHub, creates a review subtask on an Asana task specified in a pull request description.'
 author: 'Keita Kitamura <keitap@gmail.com>'
 inputs:
+  config:
+    required: false
+    description: 'Settings shared by several repositories, as YAML in the format of the config file. The config file is merged over them.'
   config_path:
     required: false
     description: 'Path for GitHub and Asana account mapping config file.'

@@ -58,6 +58,11 @@ jobs:
         # Not `$/`: it ignores the action.yml edited by the previous step and
         # would test the published image instead of the local Dockerfile.
         uses: ./ # zizmor: ignore[self-repository]
+        with:
+          # Only the defaults: other values would change the subtasks this test creates in Asana.
+          config: |
+            due_date: 1
+            complete_subtask_on_approve: true
         env:
           GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
           ASANA_TOKEN: "${{ secrets.ASANA_TOKEN }}"

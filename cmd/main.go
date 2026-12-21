@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"os"
 	"strings"
 
@@ -24,19 +27,15 @@ func main() {
 
 	log.Printf("config path: %s", configPath)
 
-	configData, err := getRepoFile(
+	conf, err := loadConfig(
 		gh,
 		os.Getenv("GITHUB_REPOSITORY"),
 		configPath,
-		os.Getenv("GITHUB_SHA"))
+		os.Getenv("GITHUB_SHA"),
+		os.Getenv("INPUT_CONFIG"),
+		os.Stdout)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "::error::cannot get config file: %s\n", err)
-		os.Exit(1)
-	}
-
-	conf, err := githubasana.LoadConfig(*configData)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "::error::cannot load config file: %s\n", err)
+		fmt.Fprintf(os.Stderr, "::error::%s\n", err)
 		os.Exit(1)
 	}
 
@@ -67,6 +66,55 @@ func getEventPayload(path string) *[]byte {
 	}
 
 	return &payload
+}
+
+func loadConfig(gh *github.Client, repo, path, sha, input string, out io.Writer) (*githubasana.Config, error) {
+	var shared, local []byte
+	if strings.TrimSpace(input) != "" {
+		shared = []byte(input)
+	}
+
+	data, err := getRepoFile(gh, repo, path, sha)
+
+	var errResp *github.ErrorResponse
+
+	switch {
+	case err == nil:
+		local = *data
+	case shared != nil && errors.As(err, &errResp) && errResp.Response.StatusCode == http.StatusNotFound:
+		fmt.Fprintf(out, "config file %s not found; using the config input only\n", path)
+	default:
+		return nil, fmt.Errorf("cannot get config file: %w", err)
+	}
+
+	layers := []struct {
+		name string
+		data []byte
+	}{
+		{"config input", shared},
+		{"config file", local},
+	}
+	for _, l := range layers {
+		unknown, err := githubasana.UnknownKeys(l.data)
+		if err != nil {
+			return nil, fmt.Errorf("cannot load %s: %w", l.name, err)
+		}
+
+		if len(unknown) > 0 {
+			fmt.Fprintf(out, "::warning::unknown keys in %s: %q\n", l.name, unknown)
+		}
+	}
+
+	overridden, err := githubasana.OverriddenKeys(shared, local)
+	if err != nil {
+		return nil, fmt.Errorf("cannot load config: %w", err)
+	}
+
+	if shared != nil && local != nil {
+		fmt.Fprintf(out, "repository config overrides: %q\n", overridden)
+	}
+
+	return githubasana.LoadConfig(shared, local)
 }
 
 func getRepoFile(gh *github.Client, repo, file, sha string) (*[]byte, error) {
