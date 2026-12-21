@@ -268,6 +268,7 @@ func TestPullRequestEventSyncsComments(t *testing.T) {
 		payloadState string
 		liveState    string
 		liveMerged   bool
+		liveDraft    bool
 		comments     [][]map[string]any
 		expected     []asanaWrite
 	}{
@@ -275,6 +276,8 @@ func TestPullRequestEventSyncsComments(t *testing.T) {
 		{name: "push to the pull request", action: "synchronize", liveState: "open", comments: [][]map[string]any{{target}}, expected: []asanaWrite{put("target", true, "open")}},
 		{name: "close", action: "closed", liveState: "closed", comments: [][]map[string]any{{target}}, expected: []asanaWrite{put("target", false, "closed")}},
 		{name: "merge", action: "closed", liveState: "closed", liveMerged: true, comments: [][]map[string]any{{target}}, expected: []asanaWrite{put("target", false, "merged")}},
+		{name: "convert to draft", action: "converted_to_draft", liveState: "open", liveDraft: true, comments: [][]map[string]any{{target}}, expected: []asanaWrite{put("target", true, "draft")}},
+		{name: "ready for review", action: "ready_for_review", liveState: "open", comments: [][]map[string]any{{target}}, expected: []asanaWrite{put("target", true, "open")}},
 		{name: "reopen", action: "reopened", liveState: "open", comments: [][]map[string]any{{unpinnedTarget}}, expected: []asanaWrite{put("target", true, "open")}},
 		{name: "close without a comment", action: "closed", liveState: "closed", expected: []asanaWrite{createdUnpinned("closed")}},
 		{name: "Asana link added after the merge", action: "edited", liveState: "closed", liveMerged: true, expected: []asanaWrite{createdUnpinned("merged")}},
@@ -300,6 +303,7 @@ func TestPullRequestEventSyncsComments(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			payload := pinnedPREvent(test.action, test.payloadState)
 			live := pinnedPR(test.liveState, test.liveMerged)
+			live.Draft = github.Ptr(test.liveDraft)
 
 			writes := serveTaskStories(t, append([][]map[string]any{otherComments}, test.comments...), 0)
 

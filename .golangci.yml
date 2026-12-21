@@ -41,6 +41,12 @@ linters:
     - unused
     - whitespace
   settings:
+    forbidigo:
+      forbid:
+        # forbidigo's default, kept because setting forbid replaces it.
+        - pattern: ^(fmt\.Print(|f|ln)|print|println)$
+        - pattern: ^html\.EscapeString$
+          msg: "Asana shows the &#34; and &#39; it writes as literal text; use escapeAsanaText or escapeAsanaURL."
     goconst:
       # Test files repeat fixture literals (dates, logins, review states) where
       # extracting constants hurts readability more than it helps.
@@ -54,6 +60,9 @@ linters:
       - linters: [gosec]
         path: cmd/
         text: "G70[36]"
+      # Table-driven tests grow by one line per case; splitting a table to fit would scatter the cases.
+      - linters: [funlen]
+        path: _test\.go$
 
 formatters:
   enable:

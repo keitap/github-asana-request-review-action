@@ -22,6 +22,9 @@ const (
 	storyID                   = "1209537017377484"
 	emptyTaskID               = "1209536608330908"
 	hasSignatureCommentTaskID = "1209536608330906"
+
+	// Every character Asana's html_text needs escaped, or has decoded wrongly before.
+	specialChars = `"Draft" isn't <b>bold</b> & more`
 )
 
 var (
@@ -188,6 +191,10 @@ func TestCreatePullRequestCommentText(t *testing.T) {
 	}
 }
 
+func TestEscapeAsanaURL(t *testing.T) {
+	assert.Equal(t, "https://example.com/a?b=1&amp;c=%22d%22", escapeAsanaURL(`https://example.com/a?b=1&c="d"`))
+}
+
 func TestBuildReviewCommentHTML(t *testing.T) {
 	reviewURL := "https://github.com/owner/repo/pull/1#pullrequestreview-123"
 	reviewerPermalink := `<a data-asana-gid="12345"/>`
@@ -237,11 +244,17 @@ func TestAddPullRequestCommentToTask(t *testing.T) {
 	c := asana.NewClientWithAccessToken(asanaToken)
 
 	pr := loadRequestReviewRequestedEvent()
+	pr.PullRequest.Title = github.Ptr(specialChars)
+	pr.PullRequest.Labels = []*github.Label{{Name: github.Ptr(specialChars)}}
 
 	taskID := createTask()
 
-	_, err := AddPullRequestCommentToTask(c, taskID, requester, pr, true)
+	story, err := AddPullRequestCommentToTask(c, taskID, requester, pr, true)
 	require.NoError(t, err)
+
+	shown := html.UnescapeString(fetchStory(t, c, story.ID).HTMLText)
+	assert.Contains(t, shown, "#1 "+specialChars+"</a>")
+	assert.Contains(t, shown, "#<strong>"+specialChars+"</strong>")
 }
 
 func TestFindPullRequestComments(t *testing.T) {
@@ -424,15 +437,21 @@ func TestUpdatePullRequestComment(t *testing.T) {
 
 	pr := loadRequestReviewRequestedEvent()
 
+	pr.PullRequest.Title = github.Ptr(specialChars)
 	text := createPullRequestCommentText(requester, pr)
 
 	// Unpinning is what the SDK cannot do, so check that Asana honours it, then restore the pin.
 	for _, pinned := range []bool{false, true} {
 		require.NoError(t, updatePullRequestComment(c, storyID, text, pinned))
-		assert.Equal(t, pinned, fetchStory(t, c, storyID).IsPinned)
+
+		story := fetchStory(t, c, storyID)
+		assert.Equal(t, pinned, story.IsPinned)
+		assert.Contains(t, html.UnescapeString(story.HTMLText), "#1 "+specialChars+"</a>")
 	}
 }
 
+// fetchStory and fetchTaskNotes read what Asana stored, not what was sent: Asana rewrites the markup
+// (" becomes &quot;), so callers compare the unescaped text, which is what Asana shows.
 type fetchedStory struct {
 	IsPinned bool   `json:"is_pinned"`
 	HTMLText string `json:"html_text"`
@@ -468,6 +487,8 @@ func TestCodeReviewSubtask(t *testing.T) {
 
 	t.Run("AddCodeReviewSubtask", func(t *testing.T) {
 		pr := loadRequestReviewRequestedEvent()
+		pr.PullRequest.Title = github.Ptr(specialChars)
+		pr.PullRequest.Labels = []*github.Label{{Name: github.Ptr(specialChars)}}
 
 		taskID := createTask()
 		due := asana.Date(time.Now().AddDate(0, 0, 3))
@@ -475,6 +496,18 @@ func TestCodeReviewSubtask(t *testing.T) {
 		var err error
 		subtask, err = AddCodeReviewSubtask(c, taskID, 123, requester, reviewer, due, pr)
 		require.NoError(t, err)
+
+		shown := html.UnescapeString(fetchTaskNotes(t, c, subtask.ID))
+		assert.Contains(t, shown, ": "+specialChars+"</a>")
+		assert.Contains(t, shown, specialChars+"</strong>")
+	})
+
+	t.Run("UpdateCodeReviewSubtask", func(t *testing.T) {
+		pr := loadRequestReviewRequestedEvent()
+		pr.PullRequest.Title = github.Ptr("updated " + specialChars)
+
+		require.NoError(t, UpdateCodeReviewSubtask(c, subtask, requester, "", pr))
+		assert.Contains(t, html.UnescapeString(fetchTaskNotes(t, c, subtask.ID)), ": updated "+specialChars+"</a>")
 	})
 
 	t.Run("FindCodeReviewSubtask", func(t *testing.T) {
@@ -503,14 +536,13 @@ func TestCodeReviewSubtask(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	t.Run("AddCodeReviewSubtaskComment keeps quotes in the body as typed", func(t *testing.T) {
+	t.Run("AddCodeReviewSubtaskComment shows special characters in the body as typed", func(t *testing.T) {
 		pr := loadRequestReviewSubmittedEvent()
-		pr.Review.Body = github.Ptr(`Checked the "Draft" state, and it's fine.`)
+		pr.Review.Body = github.Ptr(specialChars)
 
 		story, err := AddCodeReviewSubtaskComment(c, subtask, requester, reviewer, pr, 0)
 		require.NoError(t, err)
-		// Asana rewrites the stored markup (" becomes &quot;), so compare the text it shows.
-		assert.Contains(t, html.UnescapeString(fetchStory(t, c, story.ID).HTMLText), `<blockquote>Checked the "Draft" state, and it's fine.</blockquote>`)
+		assert.Contains(t, html.UnescapeString(fetchStory(t, c, story.ID).HTMLText), "<blockquote>"+specialChars+"</blockquote>")
 	})
 }
 
@@ -563,4 +595,27 @@ func TestFindCodeReviewSubtask(t *testing.T) {
 			}
 		})
 	}
+}
+
+func fetchTaskNotes(t *testing.T, c *asana.Client, taskID string) string {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, c.BaseURL.JoinPath("tasks", url.PathEscape(taskID)).String()+"?opt_fields=html_notes", nil)
+	require.NoError(t, err)
+
+	resp, err := c.HTTPClient.Do(req)
+	require.NoError(t, err)
+
+	defer resp.Body.Close()
+
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	var body struct {
+		Data struct {
+			HTMLNotes string `json:"html_notes"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+
+	return body.Data.HTMLNotes
 }
