@@ -3,6 +3,7 @@ package githubasana
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -508,7 +509,8 @@ func TestCodeReviewSubtask(t *testing.T) {
 
 		story, err := AddCodeReviewSubtaskComment(c, subtask, requester, reviewer, pr, 0)
 		require.NoError(t, err)
-		assert.Contains(t, fetchStory(t, c, story.ID).HTMLText, `<blockquote>Checked the "Draft" state, and it's fine.</blockquote>`)
+		// Asana rewrites the stored markup (" becomes &quot;), so compare the text it shows.
+		assert.Contains(t, html.UnescapeString(fetchStory(t, c, story.ID).HTMLText), `<blockquote>Checked the "Draft" state, and it's fine.</blockquote>`)
 	})
 }
 
