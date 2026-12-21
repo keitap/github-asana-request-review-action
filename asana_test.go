@@ -155,13 +155,13 @@ func TestCreatePullRequestCommentText(t *testing.T) {
 		}
 
 		return &github.PullRequestEvent{PullRequest: &github.PullRequest{
-			Number: github.Ptr(47), Title: github.Ptr("feat: <b>bold</b> & more"), HTMLURL: github.Ptr("https://github.com/owner/repo/pull/47"),
+			Number: github.Ptr(47), Title: github.Ptr(`feat: <b>bold</b> & "don't"`), HTMLURL: github.Ptr("https://github.com/owner/repo/pull/47"),
 			State: github.Ptr(state), Draft: github.Ptr(draft), Merged: github.Ptr(merged),
 			ChangedFiles: github.Ptr(6), Additions: github.Ptr(553), Deletions: github.Ptr(117), Labels: ls,
 		}}
 	}
 	comment := func(state, labels string) string {
-		return "<body>" + state + `: <a href="https://github.com/owner/repo/pull/47">#47 feat: &lt;b&gt;bold&lt;/b&gt; &amp; more</a>` + "\n" +
+		return "<body>" + state + `: <a href="https://github.com/owner/repo/pull/47">#47 feat: &lt;b&gt;bold&lt;/b&gt; &amp; "don't"</a>` + "\n" +
 			`by <a data-asana-gid="1"/> · <strong>6</strong> changed files (+553 -117)` + labels + "\n" +
 			"#github-asana-request-review</body>"
 	}
@@ -214,7 +214,8 @@ func TestBuildReviewCommentHTML(t *testing.T) {
 		{"commented with multiple comments shows the comment emoji once", "commented", "", 5, withComments("💬 <strong>Commented</strong>", "5 comments", "")},
 		{"body with whitespace is trimmed", "approved", "  LGTM!  ", 0, withoutComments(approved, "<blockquote>LGTM!</blockquote>")},
 		{"body with markdown blockquote is escaped", "approved", "> quoted", 0, withoutComments(approved, "<blockquote>&gt; quoted</blockquote>")},
-		{"body with html special chars is escaped", "approved", `a <b> & "c"`, 0, withoutComments(approved, "<blockquote>a &lt;b&gt; &amp; &#34;c&#34;</blockquote>")},
+		{"body with html special chars is escaped", "approved", `a <b> & "c"`, 0, withoutComments(approved, `<blockquote>a &lt;b&gt; &amp; "c"</blockquote>`)},
+		{"body with quotes keeps them as typed", "approved", `don't "quote"`, 0, withoutComments(approved, `<blockquote>don't "quote"</blockquote>`)},
 		{
 			"approved with comments and multiline blockquote body",
 			"approved", "> quoted line from a previous comment\n\nPlease keep a record of the source in the PR.", 3,
@@ -427,14 +428,19 @@ func TestUpdatePullRequestComment(t *testing.T) {
 	// Unpinning is what the SDK cannot do, so check that Asana honours it, then restore the pin.
 	for _, pinned := range []bool{false, true} {
 		require.NoError(t, updatePullRequestComment(c, storyID, text, pinned))
-		assert.Equal(t, pinned, fetchStoryPinned(t, c, storyID))
+		assert.Equal(t, pinned, fetchStory(t, c, storyID).IsPinned)
 	}
 }
 
-func fetchStoryPinned(t *testing.T, c *asana.Client, storyID string) bool {
+type fetchedStory struct {
+	IsPinned bool   `json:"is_pinned"`
+	HTMLText string `json:"html_text"`
+}
+
+func fetchStory(t *testing.T, c *asana.Client, storyID string) fetchedStory {
 	t.Helper()
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, c.BaseURL.JoinPath("stories", url.PathEscape(storyID)).String()+"?opt_fields=is_pinned", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, c.BaseURL.JoinPath("stories", url.PathEscape(storyID)).String()+"?opt_fields=is_pinned,html_text", nil)
 	require.NoError(t, err)
 
 	resp, err := c.HTTPClient.Do(req)
@@ -445,13 +451,11 @@ func fetchStoryPinned(t *testing.T, c *asana.Client, storyID string) bool {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
 	var body struct {
-		Data struct {
-			IsPinned bool `json:"is_pinned"`
-		} `json:"data"`
+		Data fetchedStory `json:"data"`
 	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
 
-	return body.Data.IsPinned
+	return body.Data
 }
 
 func TestCodeReviewSubtask(t *testing.T) {
@@ -496,6 +500,15 @@ func TestCodeReviewSubtask(t *testing.T) {
 
 		_, err := AddCodeReviewSubtaskComment(c, subtask, requester, reviewer, pr, 3)
 		require.NoError(t, err)
+	})
+
+	t.Run("AddCodeReviewSubtaskComment keeps quotes in the body as typed", func(t *testing.T) {
+		pr := loadRequestReviewSubmittedEvent()
+		pr.Review.Body = github.Ptr(`Checked the "Draft" state, and it's fine.`)
+
+		story, err := AddCodeReviewSubtaskComment(c, subtask, requester, reviewer, pr, 0)
+		require.NoError(t, err)
+		assert.Contains(t, fetchStory(t, c, story.ID).HTMLText, `<blockquote>Checked the "Draft" state, and it's fine.</blockquote>`)
 	})
 }
 

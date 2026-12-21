@@ -206,7 +206,7 @@ func buildReviewCommentHTML(reviewURL string, reviewState string, reviewerPermal
 		stateText = "Changes requested"
 	}
 
-	link := html.EscapeString(reviewURL)
+	link := escapeAsanaURL(reviewURL)
 	htmlText := fmt.Sprintf(`<body>%s <strong>%s</strong>`, stateEmoji, stateText)
 
 	// Not at the end of the line: an approval with comments must not read as a plain approval at a glance.
@@ -227,7 +227,7 @@ func buildReviewCommentHTML(reviewURL string, reviewState string, reviewerPermal
 	}
 
 	if body := strings.TrimSpace(reviewBody); body != "" {
-		htmlText += "<blockquote>" + html.EscapeString(body) + "</blockquote>"
+		htmlText += "<blockquote>" + escapeAsanaText(body) + "</blockquote>"
 	}
 
 	return htmlText + `</body>`
@@ -274,10 +274,22 @@ func createPullRequestCommentText(requester *Account, pr *github.PullRequestEven
 %s
 %s</body>`,
 		pullRequestBadge(pr.PullRequest),
-		html.EscapeString(pr.PullRequest.GetHTMLURL()), pr.PullRequest.GetNumber(), html.EscapeString(pr.PullRequest.GetTitle()),
+		escapeAsanaURL(pr.PullRequest.GetHTMLURL()), pr.PullRequest.GetNumber(), escapeAsanaText(pr.PullRequest.GetTitle()),
 		details,
 		signature,
 	)
+}
+
+// html.EscapeString is not used: it writes quotes as &#34; and &#39;, which Asana stores and shows as literal text.
+var asanaTextEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+func escapeAsanaText(s string) string {
+	return asanaTextEscaper.Replace(s)
+}
+
+// A quote is percent-encoded rather than written as an entity, for the same reason as escapeAsanaText.
+func escapeAsanaURL(u string) string {
+	return strings.ReplaceAll(escapeAsanaText(u), `"`, "%22")
 }
 
 // pullRequestBadge uses the colors GitHub gives each pull request state.
@@ -302,7 +314,7 @@ func createReviewRequestDescText(requester *Account, pr *github.PullRequestEvent
 
 Could you please review a pull request ❤️
 </body>`,
-		html.EscapeString(pr.PullRequest.GetHTMLURL()), pr.PullRequest.GetNumber(), html.EscapeString(pr.PullRequest.GetTitle()), requester.GetUserPermalink(),
+		escapeAsanaURL(pr.PullRequest.GetHTMLURL()), pr.PullRequest.GetNumber(), escapeAsanaText(pr.PullRequest.GetTitle()), requester.GetUserPermalink(),
 		pr.PullRequest.GetChangedFiles(), pr.PullRequest.GetAdditions(), pr.PullRequest.GetDeletions(),
 		getLabelsText(pr),
 	)
@@ -321,7 +333,7 @@ func getLabelsText(pr *github.PullRequestEvent) string {
 func labelNames(pr *github.PullRequestEvent) []string {
 	names := make([]string, 0, len(pr.PullRequest.Labels))
 	for _, l := range pr.PullRequest.Labels {
-		names = append(names, html.EscapeString(l.GetName()))
+		names = append(names, escapeAsanaText(l.GetName()))
 	}
 
 	sort.Strings(names)
