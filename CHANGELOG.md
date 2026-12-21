@@ -1,5 +1,56 @@
 # Changelog
 
+## [2.0.0](https://github.com/keitap/github-asana-request-review-action/compare/v1.1.8...v2.0.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* an approval without a review body or line comments now completes the reviewer's review subtask in Asana. Set `complete_subtask_on_approve: false` in the config to keep subtasks open. Each pull request also keeps its own pinned post on the Asana task, and the pull request and review posts have a new layout.
+
+### Features
+
+* complete the review subtask on an approval without comments ([#56](https://github.com/keitap/github-asana-request-review-action/issues/56)) ([76e9a0b](https://github.com/keitap/github-asana-request-review-action/commit/76e9a0bb40fd39a74a7f9473cb0094bbe99ac055))
+* keep a pinned Asana comment for each pull request ([289d66f](https://github.com/keitap/github-asana-request-review-action/commit/289d66fc82079479d4d2898f8643d0a57b821327))
+* keep a pinned Asana comment for each pull request ([2869d44](https://github.com/keitap/github-asana-request-review-action/commit/2869d44db88bf3b04412d79a77329a1e1e8dde98))
+* reassign review subtask to reviewer when review is re-requested ([28cabf1](https://github.com/keitap/github-asana-request-review-action/commit/28cabf1b9ba336665ca211ab51fa82a0391b399b))
+* reassign review subtask to reviewer when review is re-requested ([8d2f05f](https://github.com/keitap/github-asana-request-review-action/commit/8d2f05f485b8b8697e752cc2277f2b9040e72456))
+* release as v2, because approvals now complete review subtasks by default ([#57](https://github.com/keitap/github-asana-request-review-action/issues/57)) ([d2a7bbd](https://github.com/keitap/github-asana-request-review-action/commit/d2a7bbd6671f1e5b132b24fb799ea8545b7599a9))
+* show the pull request state and review comments at a glance in Asana ([#55](https://github.com/keitap/github-asana-request-review-action/issues/55)) ([4ebd3ce](https://github.com/keitap/github-asana-request-review-action/commit/4ebd3ce36dd79a49004a4d70871e813268c4570b))
+
+
+### Bug Fixes
+
+* find review subtask by pull request number and GitHub login ([8c99b71](https://github.com/keitap/github-asana-request-review-action/commit/8c99b71c96947f273e15c63a493ee26d385a2820))
+* keep quotes in Asana posts as typed ([4ebd3ce](https://github.com/keitap/github-asana-request-review-action/commit/4ebd3ce36dd79a49004a4d70871e813268c4570b))
+* reassign the subtask only while the review is still requested ([b54a603](https://github.com/keitap/github-asana-request-review-action/commit/b54a6034edad8af7255537f7e95d9525023a1ba5))
+
+
+### Dependencies
+
+* bump github.com/stretchr/testify from 1.11.1 to 1.12.1 ([0f3e68c](https://github.com/keitap/github-asana-request-review-action/commit/0f3e68caf36fb6fef722a418b3c3721e2b4d9178))
+* bump Go from 1.26 to 1.27 ([#48](https://github.com/keitap/github-asana-request-review-action/issues/48)) ([7155a5b](https://github.com/keitap/github-asana-request-review-action/commit/7155a5bfc28a84c75fbe39dd49548f19094e2142))
+* bump golang from 1.26 to 1.27 ([d1898a9](https://github.com/keitap/github-asana-request-review-action/commit/d1898a9e0e4b32c1bb6aa51ee2003adb5ab59cfd))
+* Bump golang.org/x/oauth2 from 0.36.0 to 0.38.0 ([#51](https://github.com/keitap/github-asana-request-review-action/issues/51)) ([b1b1c87](https://github.com/keitap/github-asana-request-review-action/commit/b1b1c875dc4dbc55b13d19a5af24ac239bcac1e4))
+
+
+### CI
+
+* add Dependabot cooldown and silence zizmor self-repository finding ([#50](https://github.com/keitap/github-asana-request-review-action/issues/50)) ([3009af6](https://github.com/keitap/github-asana-request-review-action/commit/3009af63f1dcd2d93c4fa8d70edbcfdc43ffd01e))
+* bump actions/setup-go from 6.5.0 to 7.0.0 ([e550a12](https://github.com/keitap/github-asana-request-review-action/commit/e550a12946187e60b672bac770dd7bf6672e4950))
+* bump actions/setup-go from 6.5.0 to 7.0.0 ([4e9aff2](https://github.com/keitap/github-asana-request-review-action/commit/4e9aff2e39c645a78ed3d54423a39790b80c372a))
+* Bump actions/setup-go from 7.0.0 to 7.1.0 ([#54](https://github.com/keitap/github-asana-request-review-action/issues/54)) ([0c78a94](https://github.com/keitap/github-asana-request-review-action/commit/0c78a943d874cb632cf57c864a83651794d8f79c))
+* bump docker/login-action from 4.2.0 to 4.4.0 ([7d439a3](https://github.com/keitap/github-asana-request-review-action/commit/7d439a3a313f802e9e559e4a2b435719dd221e0a))
+* bump docker/login-action from 4.2.0 to 4.4.0 ([c03774e](https://github.com/keitap/github-asana-request-review-action/commit/c03774e6c04c2f3fc1b716a483eddcb12b01b4a6))
+* bump docker/setup-qemu-action from 4.1.0 to 4.2.0 ([667789c](https://github.com/keitap/github-asana-request-review-action/commit/667789c21e7f34eeef351d43f32ef64139dcee87))
+* bump docker/setup-qemu-action from 4.1.0 to 4.2.0 ([d539523](https://github.com/keitap/github-asana-request-review-action/commit/d5395239c252ee99af587259b8b4862c581655f5))
+* Bump docker/setup-qemu-action from 4.2.0 to 4.4.0 ([#52](https://github.com/keitap/github-asana-request-review-action/issues/52)) ([c86c614](https://github.com/keitap/github-asana-request-review-action/commit/c86c6147964caebe51697940318c8a5d3ec91cf7))
+* bump trufflesecurity/trufflehog from 3.95.8 to 3.95.9 ([1ea5690](https://github.com/keitap/github-asana-request-review-action/commit/1ea56906da60e1961d3d092727931b9bafcca3d7))
+* bump trufflesecurity/trufflehog from 3.95.8 to 3.95.9 ([0e29b1e](https://github.com/keitap/github-asana-request-review-action/commit/0e29b1e9d1eea069df752e86d370f7f71aa5a60e))
+* Bump trufflesecurity/trufflehog from 3.95.9 to 3.100.1 ([#53](https://github.com/keitap/github-asana-request-review-action/issues/53)) ([d4559ff](https://github.com/keitap/github-asana-request-review-action/commit/d4559ff1c207b15dc387dfb86f6d7e7db99ee6a7))
+* bump zizmorcore/zizmor-action from 0.5.7 to 0.6.0 ([4a53418](https://github.com/keitap/github-asana-request-review-action/commit/4a53418556f1e6160d9be62fbee0bbffc78f1a58))
+* bump zizmorcore/zizmor-action from 0.5.7 to 0.6.0 ([487ffa6](https://github.com/keitap/github-asana-request-review-action/commit/487ffa63a0c3e6852311f19577f363d75cd8c0f0))
+* lock workflow dependencies with actions.lock ([#49](https://github.com/keitap/github-asana-request-review-action/issues/49)) ([8c1c61b](https://github.com/keitap/github-asana-request-review-action/commit/8c1c61b76e9a0a2a191c2a13f79113665fc7f4da))
+
 ## [1.1.8](https://github.com/keitap/github-asana-request-review-action/compare/v1.1.7...v1.1.8) (2026-07-08)
 
 
