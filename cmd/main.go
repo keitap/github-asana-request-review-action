@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -75,58 +74,75 @@ func loadConfig(gh *github.Client, repo, path, sha, input string, out io.Writer)
 	}
 
 	data, err := getRepoFile(gh, repo, path, sha)
-
-	var errResp *github.ErrorResponse
-
-	switch {
-	case err == nil:
-		local = *data
-	case shared != nil && errors.As(err, &errResp) && errResp.Response.StatusCode == http.StatusNotFound:
-		fmt.Fprintf(out, "config file %s not found; using the config input only\n", path)
-	default:
+	if err != nil {
 		return nil, fmt.Errorf("cannot get config file: %w", err)
 	}
 
-	layers := []struct {
-		name string
-		data []byte
-	}{
-		{"config input", shared},
-		{"config file", local},
+	switch {
+	case data != nil:
+		local = *data
+	case shared != nil:
+		fmt.Fprintf(out, "config file %s not found; using the config input only\n", path)
+	default:
+		return nil, fmt.Errorf("config file %s not found and no config input is given", path)
 	}
-	for _, l := range layers {
-		unknown, err := githubasana.UnknownKeys(l.data)
+
+	return mergeConfig(shared, local, out)
+}
+
+func mergeConfig(shared, local []byte, out io.Writer) (*githubasana.Config, error) {
+	if err := warnUnknownKeys(out, "config input", shared); err != nil {
+		return nil, err
+	}
+
+	if err := warnUnknownKeys(out, "config file", local); err != nil {
+		return nil, err
+	}
+
+	if shared != nil && local != nil {
+		overridden, err := githubasana.OverriddenKeys(shared, local)
 		if err != nil {
-			return nil, fmt.Errorf("cannot load %s: %w", l.name, err)
+			return nil, fmt.Errorf("cannot load config: %w", err)
 		}
 
-		if len(unknown) > 0 {
-			fmt.Fprintf(out, "::warning::unknown keys in %s: %q\n", l.name, unknown)
-		}
+		fmt.Fprintf(out, "repository config overrides: %q\n", overridden)
 	}
 
-	overridden, err := githubasana.OverriddenKeys(shared, local)
+	conf, err := githubasana.LoadConfig(shared, local)
 	if err != nil {
 		return nil, fmt.Errorf("cannot load config: %w", err)
 	}
 
-	if shared != nil && local != nil {
-		fmt.Fprintf(out, "repository config overrides: %q\n", overridden)
-	}
-
-	return githubasana.LoadConfig(shared, local)
+	return conf, nil
 }
 
+func warnUnknownKeys(out io.Writer, name string, data []byte) error {
+	unknown, err := githubasana.UnknownKeys(data)
+	if err != nil {
+		return fmt.Errorf("cannot load %s: %w", name, err)
+	}
+
+	if len(unknown) > 0 {
+		fmt.Fprintf(out, "::warning::unknown keys in %s: %q\n", name, unknown)
+	}
+
+	return nil
+}
+
+// getRepoFile returns nil data and no error when the file does not exist.
 func getRepoFile(gh *github.Client, repo, file, sha string) (*[]byte, error) {
 	t := strings.Split(repo, "/")
 	owner, repoName := t[0], t[1]
 
-	fileContent, _, _, err := gh.Repositories.GetContents(
+	fileContent, _, resp, err := gh.Repositories.GetContents(
 		context.Background(),
 		owner,
 		repoName,
 		file,
 		&github.RepositoryContentGetOptions{Ref: sha})
+	if resp != nil && resp.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
 
 	var content string
 	if err == nil {
