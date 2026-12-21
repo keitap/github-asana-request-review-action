@@ -70,7 +70,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: GitHub Asana Request Review Action
-        uses: keitap/github-asana-request-review-action@v1
+        uses: keitap/github-asana-request-review-action@v2
         with:
           config_path: '.github/github-asana-request-review.yml'
         env:
