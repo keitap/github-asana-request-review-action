@@ -135,9 +135,24 @@ accounts:
 
 ### Sharing Settings Across Repositories
 
-To keep one set of settings for many repositories, pass it in the `config` input, for example from a reusable workflow or an organization variable, and keep only the differences in each repository's configuration file:
+To keep one set of settings for many repositories, put them in a reusable workflow in one repository and pass them in the `config` input. Each repository calls that workflow and keeps only its differences in its own configuration file.
+
+The reusable workflow, for example `.github/workflows/asana-request-review.yml` in `your-org/shared-workflows`:
 
 ```yaml
+name: Asana Integration
+
+on:
+  workflow_call:
+
+jobs:
+  asana-integration:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: asana-integration-${{ github.repository }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+      queue: max
+    steps:
       - name: GitHub Asana Request Review Action
         uses: keitap/github-asana-request-review-action@v2
         with:
@@ -153,6 +168,41 @@ To keep one set of settings for many repositories, pass it in the `config` input
           ASANA_TOKEN: ${{ secrets.ASANA_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
+
+The workflow in each repository:
+
+```yaml
+name: Asana Integration
+
+on:
+  pull_request:
+    types:
+      - opened
+      - closed
+      - reopened
+      - converted_to_draft
+      - ready_for_review
+      - edited
+      - synchronize
+      - review_requested
+      - review_request_removed
+      - labeled
+      - unlabeled
+  pull_request_review:
+    types:
+      - submitted
+
+jobs:
+  asana-integration:
+    uses: your-org/shared-workflows/.github/workflows/asana-request-review.yml@main
+    secrets: inherit
+```
+
+-   A reusable workflow cannot declare the events that trigger it, so each repository lists them.
+-   `secrets: inherit` passes `ASANA_TOKEN` to the reusable workflow.
+-   If the repository that holds the reusable workflow is private, allow other repositories to use it under **Settings** > **Actions** > **General** > **Access**. See [Sharing actions and workflows with your organization](https://docs.github.com/en/actions/how-tos/reuse-automations/share-with-your-organization).
+-   An organization variable can hold the settings instead: `config: ${{ vars.ASANA_REQUEST_REVIEW_CONFIG }}`.
+-   The values passed in `with:` appear in the workflow run logs, so anyone who can read the logs can see the shared settings.
 
 `.github/github-asana-request-review.yml` in one of the repositories:
 
