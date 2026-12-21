@@ -6,6 +6,8 @@ on:
       - opened
       - closed
       - reopened
+      - converted_to_draft
+      - ready_for_review
       - synchronize
       - edited
       - labeled

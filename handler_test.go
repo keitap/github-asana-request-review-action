@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 
 	"bitbucket.org/mikehouston/asana-go"
@@ -267,6 +268,7 @@ func TestPullRequestEventSyncsComments(t *testing.T) {
 		payloadState string
 		liveState    string
 		liveMerged   bool
+		liveDraft    bool
 		comments     [][]map[string]any
 		expected     []asanaWrite
 	}{
@@ -274,6 +276,8 @@ func TestPullRequestEventSyncsComments(t *testing.T) {
 		{name: "push to the pull request", action: "synchronize", liveState: "open", comments: [][]map[string]any{{target}}, expected: []asanaWrite{put("target", true, "open")}},
 		{name: "close", action: "closed", liveState: "closed", comments: [][]map[string]any{{target}}, expected: []asanaWrite{put("target", false, "closed")}},
 		{name: "merge", action: "closed", liveState: "closed", liveMerged: true, comments: [][]map[string]any{{target}}, expected: []asanaWrite{put("target", false, "merged")}},
+		{name: "convert to draft", action: "converted_to_draft", liveState: "open", liveDraft: true, comments: [][]map[string]any{{target}}, expected: []asanaWrite{put("target", true, "draft")}},
+		{name: "ready for review", action: "ready_for_review", liveState: "open", comments: [][]map[string]any{{target}}, expected: []asanaWrite{put("target", true, "open")}},
 		{name: "reopen", action: "reopened", liveState: "open", comments: [][]map[string]any{{unpinnedTarget}}, expected: []asanaWrite{put("target", true, "open")}},
 		{name: "close without a comment", action: "closed", liveState: "closed", expected: []asanaWrite{createdUnpinned("closed")}},
 		{name: "Asana link added after the merge", action: "edited", liveState: "closed", liveMerged: true, expected: []asanaWrite{createdUnpinned("merged")}},
@@ -299,6 +303,7 @@ func TestPullRequestEventSyncsComments(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			payload := pinnedPREvent(test.action, test.payloadState)
 			live := pinnedPR(test.liveState, test.liveMerged)
+			live.Draft = github.Ptr(test.liveDraft)
 
 			writes := serveTaskStories(t, append([][]map[string]any{otherComments}, test.comments...), 0)
 
@@ -437,7 +442,7 @@ func pinnedPREvent(action, state string) *github.PullRequestEvent {
 	}
 }
 
-var commentStatus = regexp.MustCompile(`\[<b>(\w+)</b>\]`)
+var commentStatus = regexp.MustCompile(`^<body>\S+ <strong>(\w+)</strong>:`)
 
 func failOnRequest(t *testing.T, service string) http.Handler {
 	t.Helper()
@@ -488,11 +493,11 @@ func serveTaskStories(t *testing.T, pages [][]map[string]any, failStatus int) *s
 
 		html, _ := body.Data["html_text"].(string)
 		assert.Contains(t, html, pinnedPRURL)
-		assert.Contains(t, html, "Pull request #1: title</a>", "the comment shows the live title, not the payload's")
+		assert.Contains(t, html, "#1 title</a>", "the comment shows the live title, not the payload's")
 
 		status := ""
 		if m := commentStatus.FindStringSubmatch(html); m != nil {
-			status = m[1]
+			status = strings.ToLower(m[1])
 		}
 
 		sw.got = append(sw.got, asanaWrite{Method: r.Method, Path: r.URL.Path, Pinned: body.Data["is_pinned"], Status: status})
