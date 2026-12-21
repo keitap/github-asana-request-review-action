@@ -2,6 +2,7 @@
 package githubasana
 
 import (
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -30,21 +31,14 @@ func LoadConfig(layers ...[]byte) (*Config, error) {
 	}
 
 	for _, layer := range layers {
-		accounts, holidays := c.Accounts, c.Holidays
-
-		err := yaml.Unmarshal(layer, c)
+		layer, _, err := dropNullKeys(layer)
 		if err != nil {
 			return nil, err
 		}
 
-		// yaml.v2 sets a map to nil for a key with no entries, such as an `accounts:`
-		// whose entries are all commented out, which would drop every earlier entry.
-		if c.Accounts == nil {
-			c.Accounts = accounts
-		}
-
-		if c.Holidays == nil {
-			c.Holidays = holidays
+		err = yaml.Unmarshal(layer, c)
+		if err != nil {
+			return nil, err
 		}
 	}
 
@@ -92,11 +86,14 @@ func OverriddenKeys(base, override []byte) ([]string, error) {
 }
 
 func writtenKeys(data []byte) (map[string]bool, error) {
-	var doc map[string]any
-
-	err := yaml.Unmarshal(data, &doc)
+	data, doc, err := dropNullKeys(data)
 	if err != nil {
 		return nil, err
+	}
+
+	written := map[string]bool{}
+	for _, item := range doc {
+		written[fmt.Sprint(item.Key)] = true
 	}
 
 	// Map keys come from a typed decode, not from doc, so that they are the same strings
@@ -113,7 +110,7 @@ func writtenKeys(data []byte) (map[string]bool, error) {
 
 	for i := range v.NumField() {
 		key := yamlKey(v.Type().Field(i))
-		if _, ok := doc[key]; !ok {
+		if !written[key] {
 			continue
 		}
 
@@ -129,6 +126,27 @@ func writtenKeys(data []byte) (map[string]bool, error) {
 	}
 
 	return keys, nil
+}
+
+// dropNullKeys removes the top-level keys written without a value, such as a `due_date:`
+// left behind or an `accounts:` whose entries are all commented out. yaml.v2 would decode
+// them as 0, false or a nil map, wiping out the earlier layers' settings.
+func dropNullKeys(data []byte) ([]byte, yaml.MapSlice, error) {
+	var doc yaml.MapSlice
+
+	err := yaml.Unmarshal(data, &doc)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	kept := slices.DeleteFunc(slices.Clone(doc), func(item yaml.MapItem) bool { return item.Value == nil })
+	if len(kept) == len(doc) {
+		return data, kept, nil
+	}
+
+	data, err = yaml.Marshal(kept)
+
+	return data, kept, err
 }
 
 func yamlKey(f reflect.StructField) string {

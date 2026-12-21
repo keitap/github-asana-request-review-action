@@ -97,6 +97,26 @@ func TestLoadConfig(t *testing.T) {
 		assert.Equal(t, "2027-01-04", NextBusinessDay(1, thursday, c.Holidays).Format("2006-01-02"))
 	})
 
+	t.Run("a scalar key without a value keeps the earlier value", func(t *testing.T) {
+		c, err := LoadConfig(
+			[]byte("due_date: 3\ncomplete_subtask_on_approve: true\n"),
+			[]byte("due_date:\ncomplete_subtask_on_approve:\n"),
+		)
+		require.NoError(t, err)
+
+		assert.Equal(t, 3, c.DueDate)
+		assert.True(t, c.CompleteSubtaskOnApprove)
+	})
+
+	t.Run("a key without a value in the only layer keeps the default", func(t *testing.T) {
+		c, err := LoadConfig([]byte("due_date:\ncomplete_subtask_on_approve:\naccounts:\n  alice: \"111\"\n"))
+		require.NoError(t, err)
+
+		assert.Equal(t, 1, c.DueDate)
+		assert.True(t, c.CompleteSubtaskOnApprove)
+		assert.Equal(t, map[GithubLogin]AsanaGID{"alice": "111"}, c.Accounts)
+	})
+
 	t.Run("a map key without entries keeps the earlier entries", func(t *testing.T) {
 		c, err := LoadConfig(
 			[]byte("accounts:\n  alice: \"111\"\nholidays:\n  \"2027-01-04\": true\n"),
@@ -127,6 +147,11 @@ func TestLoadConfig(t *testing.T) {
 		require.Error(t, err)
 
 		_, err = LoadConfig([]byte("due_date: 2\n"), []byte("accounts: [\n"))
+		require.Error(t, err)
+	})
+
+	t.Run("a value of the wrong type is an error", func(t *testing.T) {
+		_, err := LoadConfig([]byte("due_date: abc\n"))
 		require.Error(t, err)
 	})
 }
@@ -187,6 +212,13 @@ func TestOverriddenKeys(t *testing.T) {
 		require.NoError(t, err)
 
 		assert.Equal(t, []string{"accounts.1234"}, keys)
+	})
+
+	t.Run("a scalar key without a value overrides nothing", func(t *testing.T) {
+		keys, err := OverriddenKeys([]byte("due_date: 3\naccounts:\n  alice: \"111\"\n"), []byte("due_date:\naccounts:\n  alice: \"222\"\n"))
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{"accounts.alice"}, keys)
 	})
 
 	t.Run("a map key without entries overrides nothing", func(t *testing.T) {

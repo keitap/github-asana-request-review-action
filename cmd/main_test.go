@@ -15,15 +15,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const configPath = ".github/github-asana-request-review.yml"
+const configPath = defaultConfigPath
 
-// newRepoFileClient returns a client whose GitHub API answers the config file request
+// newRepoFileClient returns a client whose GitHub API answers the request for path
 // with status, and with file as the content when status is 200.
-func newRepoFileClient(t *testing.T, status int, file string) *github.Client {
+func newRepoFileClient(t *testing.T, path string, status int, file string) *github.Client {
 	t.Helper()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/repos/owner/repo/contents/"+configPath, r.URL.Path)
+		assert.Equal(t, "/repos/owner/repo/contents/"+path, r.URL.Path)
 		assert.Equal(t, "abc123", r.URL.Query().Get("ref"))
 
 		w.WriteHeader(status)
@@ -56,19 +56,19 @@ func TestGetRepoFile(t *testing.T) {
 	t.Run("returns the content", func(t *testing.T) {
 		const config = "accounts:\n  octocat: \"123\"\n"
 
-		data, err := getRepoFile(newRepoFileClient(t, http.StatusOK, config), "owner/repo", configPath, "abc123")
+		data, err := getRepoFile(newRepoFileClient(t, configPath, http.StatusOK, config), "owner/repo", configPath, "abc123")
 		require.NoError(t, err)
 		assert.Equal(t, config, string(*data))
 	})
 
 	t.Run("returns no content and no error when the file is missing", func(t *testing.T) {
-		data, err := getRepoFile(newRepoFileClient(t, http.StatusNotFound, ""), "owner/repo", configPath, "abc123")
+		data, err := getRepoFile(newRepoFileClient(t, configPath, http.StatusNotFound, ""), "owner/repo", configPath, "abc123")
 		require.NoError(t, err)
 		assert.Nil(t, data)
 	})
 
 	t.Run("returns any other error", func(t *testing.T) {
-		data, err := getRepoFile(newRepoFileClient(t, http.StatusInternalServerError, ""), "owner/repo", configPath, "abc123")
+		data, err := getRepoFile(newRepoFileClient(t, configPath, http.StatusInternalServerError, ""), "owner/repo", configPath, "abc123")
 
 		var errResp *github.ErrorResponse
 		require.ErrorAs(t, err, &errResp)
@@ -80,6 +80,7 @@ func TestGetRepoFile(t *testing.T) {
 func TestLoadConfigFromInputs(t *testing.T) {
 	tests := []struct {
 		name       string
+		path       string
 		input      string
 		fileStatus int
 		file       string
@@ -109,6 +110,12 @@ func TestLoadConfigFromInputs(t *testing.T) {
 			wantOut:    "config file " + configPath + " not found; using the config input only\n",
 		},
 		{
+			name:       "fails when a file at a path other than the default is missing, even with the input",
+			path:       ".github/asana.yml",
+			input:      "due_date: 3\n",
+			fileStatus: http.StatusNotFound,
+		},
+		{
 			name:       "fails without the input when the file is missing",
 			fileStatus: http.StatusNotFound,
 		},
@@ -127,9 +134,14 @@ func TestLoadConfigFromInputs(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			path := tt.path
+			if path == "" {
+				path = configPath
+			}
+
 			var out bytes.Buffer
 
-			conf, err := loadConfig(newRepoFileClient(t, tt.fileStatus, tt.file), "owner/repo", configPath, "abc123", tt.input, &out)
+			conf, err := loadConfig(newRepoFileClient(t, path, tt.fileStatus, tt.file), "owner/repo", path, "abc123", tt.input, &out)
 
 			if tt.want == nil {
 				require.Error(t, err)

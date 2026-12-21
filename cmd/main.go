@@ -67,6 +67,8 @@ func getEventPayload(path string) *[]byte {
 	return &payload
 }
 
+const defaultConfigPath = ".github/github-asana-request-review.yml"
+
 func loadConfig(gh *github.Client, repo, path, sha, input string, out io.Writer) (*githubasana.Config, error) {
 	var shared, local []byte
 	if strings.TrimSpace(input) != "" {
@@ -81,10 +83,12 @@ func loadConfig(gh *github.Client, repo, path, sha, input string, out io.Writer)
 	switch {
 	case data != nil:
 		local = *data
-	case shared != nil:
+	// A missing file at a path the workflow chose is more likely a typo than a repository
+	// with nothing to override, so only the default path falls back to the input alone.
+	case shared != nil && path == defaultConfigPath:
 		fmt.Fprintf(out, "config file %s not found; using the config input only\n", path)
 	default:
-		return nil, fmt.Errorf("config file %s not found and no config input is given", path)
+		return nil, fmt.Errorf("config file %s not found", path)
 	}
 
 	return mergeConfig(shared, local, out)
