@@ -109,6 +109,24 @@ func TestLoadConfig(t *testing.T) {
 		assert.True(t, c.CompleteSubtaskOnApprove)
 	})
 
+	for _, null := range []string{"~", "null", "Null", "NULL"} {
+		t.Run("a null value counts as no value: "+null, func(t *testing.T) {
+			base := []byte("due_date: 3\naccounts:\n  alice: \"111\"\nholidays:\n  \"2027-01-04\": true\n")
+			override := []byte("due_date: " + null + "\naccounts:\n  alice: " + null + "\nholidays:\n  \"2027-01-04\": " + null + "\n")
+
+			c, err := LoadConfig(base, override)
+			require.NoError(t, err)
+
+			assert.Equal(t, 3, c.DueDate)
+			assert.Equal(t, map[GithubLogin]AsanaGID{"alice": "111"}, c.Accounts)
+			assert.Equal(t, map[string]bool{"2027-01-04": true}, c.Holidays)
+
+			keys, err := OverriddenKeys(base, override)
+			require.NoError(t, err)
+			assert.Empty(t, keys)
+		})
+	}
+
 	t.Run("a key without a value in the only layer keeps the default", func(t *testing.T) {
 		c, err := LoadConfig([]byte("due_date:\ncomplete_subtask_on_approve:\naccounts:\n  alice: \"111\"\n"))
 		require.NoError(t, err)
@@ -184,6 +202,14 @@ func TestLoadConfig(t *testing.T) {
 
 		_, err = LoadConfig([]byte("due_date: 2\n"), []byte("accounts: [\n"))
 		require.Error(t, err)
+	})
+
+	t.Run("a key written twice is an error", func(t *testing.T) {
+		_, err := LoadConfig([]byte("due_date: 1\ndue_date: 2\n"))
+		require.ErrorContains(t, err, "due_date")
+
+		_, err = LoadConfig([]byte("accounts:\n  alice: \"111\"\n  alice: \"222\"\n"))
+		require.ErrorContains(t, err, "alice")
 	})
 
 	t.Run("a value of the wrong type is an error", func(t *testing.T) {

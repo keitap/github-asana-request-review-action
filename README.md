@@ -102,7 +102,7 @@ The action finds the comment for a pull request on the Asana task linked in the 
 
 ## Configuration File
 
-The action is configured via a YAML file. By default, it looks for `.github/github-asana-request-review.yml`. The file is optional when the `config` input is given and `config_path` is left at its default. A key written without a value, such as `due_date:`, is ignored, and so is an entry of `accounts` or `holidays` without one.
+The action is configured via a YAML file. By default, it looks for `.github/github-asana-request-review.yml`. The file is optional when the `config` input is given and `config_path` is left at its default. A key written without a value, such as `due_date:`, is ignored, and so is an entry of `accounts` or `holidays` without one. A key written twice is an error.
 
 Here is an example of the configuration file:
 
