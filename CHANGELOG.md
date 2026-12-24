@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.0](https://github.com/keitap/github-asana-request-review-action/compare/v2.0.0...v2.1.0) (2026-12-24)
+
+
+### Features
+
+* take a shared config as an input and merge the repository file over it ([#58](https://github.com/keitap/github-asana-request-review-action/issues/58)) ([be96dd4](https://github.com/keitap/github-asana-request-review-action/commit/be96dd409b6f9d47eb68bcef19e38ded677259cd))
+
 ## [2.0.0](https://github.com/keitap/github-asana-request-review-action/compare/v1.1.8...v2.0.0) (2026-12-21)
 
 

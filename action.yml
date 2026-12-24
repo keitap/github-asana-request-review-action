@@ -11,7 +11,7 @@ inputs:
     default: '.github/github-asana-request-review.yml'
 runs:
   using: 'docker'
-  image: 'docker://ghcr.io/keitap/github-asana-request-review-action:2.0.0' # x-release-please-version
+  image: 'docker://ghcr.io/keitap/github-asana-request-review-action:2.1.0' # x-release-please-version
 branding:
   icon: 'refresh-cw'
   color: 'gray-dark'
