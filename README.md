@@ -102,7 +102,7 @@ The action finds the comment for a pull request on the Asana task linked in the 
 
 ## Configuration File
 
-The action is configured via a YAML file. By default, it looks for `.github/github-asana-request-review.yml`. The file is optional when the `config` input is given and `config_path` is left at its default. A key written without a value, such as `due_date:`, is ignored.
+The action is configured via a YAML file. By default, it looks for `.github/github-asana-request-review.yml`. The file is optional when the `config` input is given and `config_path` is left at its default. A key written without a value, such as `due_date:`, is ignored, and so is an entry of `accounts` or `holidays` without one.
 
 Here is an example of the configuration file:
 
@@ -219,7 +219,7 @@ The configuration file is merged over the `config` input:
 
 -   A setting in the file replaces the one in the input, even when it is `false` or `0`. A setting the file leaves out, or writes without a value, keeps its value from the input.
 -   `accounts` and `holidays` merge entry by entry. The file adds entries and replaces the entries it shares with the input.
--   To drop a shared entry in one repository, map the user to `""` (no Asana account) or the date to `false` (not a holiday).
+-   To drop a shared entry in one repository, map the user to `""` (no Asana account) or the date to `false` (not a holiday). An entry without a value, such as `bob:`, does not drop it.
 
 In the repository above, reviews are due in 2 business days, 2027-01-01 is the only holiday, alice and carol have Asana accounts, and bob has none.
 

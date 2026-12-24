@@ -2,6 +2,7 @@ package githubasana
 
 import (
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -128,6 +129,41 @@ func TestLoadConfig(t *testing.T) {
 		assert.Equal(t, map[string]bool{"2027-01-04": true}, c.Holidays)
 	})
 
+	t.Run("a map entry without a value keeps the earlier entry", func(t *testing.T) {
+		c, err := LoadConfig(
+			[]byte("accounts:\n  alice: \"111\"\nholidays:\n  \"2027-01-04\": true\n"),
+			[]byte("accounts:\n  alice:\n  bob: \"222\"\nholidays:\n  \"2027-01-04\":\n"),
+		)
+		require.NoError(t, err)
+
+		assert.Equal(t, map[GithubLogin]AsanaGID{"alice": "111", "bob": "222"}, c.Accounts)
+		assert.Equal(t, map[string]bool{"2027-01-04": true}, c.Holidays)
+	})
+
+	t.Run("a weekend date without a value stays a holiday", func(t *testing.T) {
+		c, err := LoadConfig([]byte("holidays:\n  \"2027-01-09\":\n"))
+		require.NoError(t, err)
+
+		friday := time.Date(2027, 1, 8, 0, 0, 0, 0, time.UTC)
+		assert.Equal(t, "2027-01-11", NextBusinessDay(1, friday, c.Holidays).Format("2006-01-02"))
+	})
+
+	t.Run("a key without a value leaves the other entries as written", func(t *testing.T) {
+		accounts := "accounts:\n  no: \"5\"\n  1e3: \"6\"\n  0123: \"7\"\n  alice: 0100\n"
+
+		c, err := LoadConfig([]byte("due_date:\n" + accounts))
+		require.NoError(t, err)
+
+		assert.Equal(t, map[GithubLogin]AsanaGID{"no": "5", "1e3": "6", "0123": "7", "alice": "0100"}, c.Accounts)
+	})
+
+	t.Run("settings from a YAML merge key apply next to a key without a value", func(t *testing.T) {
+		c, err := LoadConfig([]byte("due_date: 3\n"), []byte("<<: {due_date: 7}\naccounts:\n"))
+		require.NoError(t, err)
+
+		assert.Equal(t, 7, c.DueDate)
+	})
+
 	for name, layer := range map[string][]byte{"nil": nil, "empty": []byte(""), "comments only": []byte("# due_date: 2\n")} {
 		t.Run("an empty later layer changes nothing: "+name, func(t *testing.T) {
 			c, err := LoadConfig([]byte("due_date: 3\naccounts:\n  alice: \"111\"\n"), layer)
@@ -228,6 +264,23 @@ func TestOverriddenKeys(t *testing.T) {
 		assert.Empty(t, keys)
 	})
 
+	t.Run("a map entry without a value overrides nothing", func(t *testing.T) {
+		keys, err := OverriddenKeys(
+			[]byte("accounts:\n  alice: \"111\"\nholidays:\n  \"2027-01-04\": true\n"),
+			[]byte("accounts:\n  alice:\nholidays:\n  \"2027-01-04\":\n"),
+		)
+		require.NoError(t, err)
+
+		assert.Empty(t, keys)
+	})
+
+	t.Run("returns settings from a YAML merge key", func(t *testing.T) {
+		keys, err := OverriddenKeys([]byte("due_date: 3\n"), []byte("<<: {due_date: 7}\n"))
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{"due_date"}, keys)
+	})
+
 	t.Run("broken YAML or a value of the wrong type is an error", func(t *testing.T) {
 		_, err := OverriddenKeys([]byte("accounts: [\n"), nil)
 		require.Error(t, err)
@@ -235,4 +288,33 @@ func TestOverriddenKeys(t *testing.T) {
 		_, err = OverriddenKeys(nil, []byte("due_date: abc\n"))
 		require.Error(t, err)
 	})
+}
+
+func TestEveryConfigFieldIsLoadedAndReported(t *testing.T) {
+	defaults, err := LoadConfig()
+	require.NoError(t, err)
+
+	fields := reflect.TypeFor[Config]()
+	for i := range fields.NumField() {
+		field := fields.Field(i)
+		key := yamlKey(field)
+
+		t.Run(key, func(t *testing.T) {
+			samples := map[reflect.Kind]struct{ yaml, reported string }{
+				reflect.Int:  {key + ": 7\n", key},
+				reflect.Bool: {key + ": false\n", key},
+				reflect.Map:  {key + ": {a: true}\n", key + ".a"},
+			}
+			sample, ok := samples[field.Type.Kind()]
+			require.True(t, ok, "add a sample for %s", field.Type)
+
+			c, err := LoadConfig([]byte(sample.yaml))
+			require.NoError(t, err)
+			assert.NotEqual(t, reflect.ValueOf(*defaults).Field(i).Interface(), reflect.ValueOf(*c).Field(i).Interface())
+
+			keys, err := OverriddenKeys([]byte(sample.yaml), []byte(sample.yaml))
+			require.NoError(t, err)
+			assert.Equal(t, []string{sample.reported}, keys)
+		})
+	}
 }

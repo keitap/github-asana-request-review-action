@@ -93,20 +93,20 @@ func TestLoadConfigFromInputs(t *testing.T) {
 			input:      "due_date: 3\n",
 			fileStatus: http.StatusOK,
 			file:       "due_date: 2\n",
-			want:       &githubasana.Config{DueDate: 2, CompleteSubtaskOnApprove: true, Holidays: map[string]bool{}},
+			want:       &githubasana.Config{DueDate: 2, CompleteSubtaskOnApprove: true, Holidays: map[string]bool{}, Accounts: map[string]string{}},
 			wantOut:    "repository config overrides: [\"due_date\"]\n",
 		},
 		{
 			name:       "uses the file alone without the input",
 			fileStatus: http.StatusOK,
 			file:       "due_date: 2\n",
-			want:       &githubasana.Config{DueDate: 2, CompleteSubtaskOnApprove: true, Holidays: map[string]bool{}},
+			want:       &githubasana.Config{DueDate: 2, CompleteSubtaskOnApprove: true, Holidays: map[string]bool{}, Accounts: map[string]string{}},
 		},
 		{
 			name:       "uses the input alone when the file is missing",
 			input:      "due_date: 3\n",
 			fileStatus: http.StatusNotFound,
-			want:       &githubasana.Config{DueDate: 3, CompleteSubtaskOnApprove: true, Holidays: map[string]bool{}},
+			want:       &githubasana.Config{DueDate: 3, CompleteSubtaskOnApprove: true, Holidays: map[string]bool{}, Accounts: map[string]string{}},
 			wantOut:    "config file " + configPath + " not found; using the config input only\n",
 		},
 		{
@@ -187,7 +187,7 @@ func TestMergeConfig(t *testing.T) {
 			name:   "warns about unknown keys in the input and the file",
 			shared: "acounts:\n  alice: \"111\"\n",
 			local:  "holiday:\n  \"2027-01-04\": true\n",
-			want:   &githubasana.Config{DueDate: 1, CompleteSubtaskOnApprove: true, Holidays: map[string]bool{}},
+			want:   &githubasana.Config{DueDate: 1, CompleteSubtaskOnApprove: true, Holidays: map[string]bool{}, Accounts: map[string]string{}},
 			wantOut: "::warning::unknown keys in config input: [\"acounts\"]\n" +
 				"::warning::unknown keys in config file: [\"holiday\"]\n" +
 				"repository config overrides: []\n",

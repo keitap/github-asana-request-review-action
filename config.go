@@ -2,7 +2,6 @@
 package githubasana
 
 import (
-	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -23,26 +22,53 @@ type Config struct {
 	Accounts                 map[GithubLogin]AsanaGID `yaml:"accounts"`
 }
 
+// configLayer has the fields of Config as pointers, so that a key written without a value,
+// such as `due_date:` or `alice:`, stays nil. Decoding straight into Config would turn it
+// into 0, false or "" and wipe out the earlier layers' setting.
+type configLayer struct {
+	DueDate                  *int                      `yaml:"due_date"`
+	CompleteSubtaskOnApprove *bool                     `yaml:"complete_subtask_on_approve"`
+	Holidays                 map[string]*bool          `yaml:"holidays"`
+	Accounts                 map[GithubLogin]*AsanaGID `yaml:"accounts"`
+}
+
 func LoadConfig(layers ...[]byte) (*Config, error) {
 	c := &Config{
 		DueDate:                  1,
 		CompleteSubtaskOnApprove: true,
 		Holidays:                 map[string]bool{},
+		Accounts:                 map[GithubLogin]AsanaGID{},
 	}
 
-	for _, layer := range layers {
-		layer, _, err := dropNullKeys(layer)
+	for _, data := range layers {
+		var layer configLayer
+
+		err := yaml.Unmarshal(data, &layer)
 		if err != nil {
 			return nil, err
 		}
 
-		err = yaml.Unmarshal(layer, c)
-		if err != nil {
-			return nil, err
+		if layer.DueDate != nil {
+			c.DueDate = *layer.DueDate
 		}
+
+		if layer.CompleteSubtaskOnApprove != nil {
+			c.CompleteSubtaskOnApprove = *layer.CompleteSubtaskOnApprove
+		}
+
+		mergeEntries(c.Holidays, layer.Holidays)
+		mergeEntries(c.Accounts, layer.Accounts)
 	}
 
 	return c, nil
+}
+
+func mergeEntries[V any](dst map[string]V, src map[string]*V) {
+	for k, v := range src {
+		if v != nil {
+			dst[k] = *v
+		}
+	}
 }
 
 func UnknownKeys(data []byte) ([]string, error) {
@@ -86,67 +112,36 @@ func OverriddenKeys(base, override []byte) ([]string, error) {
 }
 
 func writtenKeys(data []byte) (map[string]bool, error) {
-	data, doc, err := dropNullKeys(data)
-	if err != nil {
-		return nil, err
-	}
+	var layer configLayer
 
-	written := map[string]bool{}
-	for _, item := range doc {
-		written[fmt.Sprint(item.Key)] = true
-	}
-
-	// Map keys come from a typed decode, not from doc, so that they are the same strings
-	// LoadConfig stores: an untyped decode keeps `123` as an int and `"123"` as a string.
-	var c Config
-
-	err = yaml.Unmarshal(data, &c)
+	err := yaml.Unmarshal(data, &layer)
 	if err != nil {
 		return nil, err
 	}
 
 	keys := map[string]bool{}
-	v := reflect.ValueOf(c)
+	v := reflect.ValueOf(layer)
 
 	for i := range v.NumField() {
 		key := yamlKey(v.Type().Field(i))
-		if !written[key] {
+		field := v.Field(i)
+
+		if field.Kind() != reflect.Map {
+			if !field.IsNil() {
+				keys[key] = true
+			}
+
 			continue
 		}
 
-		if v.Field(i).Kind() != reflect.Map {
-			keys[key] = true
-
-			continue
-		}
-
-		for _, k := range v.Field(i).MapKeys() {
-			keys[key+"."+k.String()] = true
+		for _, k := range field.MapKeys() {
+			if !field.MapIndex(k).IsNil() {
+				keys[key+"."+k.String()] = true
+			}
 		}
 	}
 
 	return keys, nil
-}
-
-// dropNullKeys removes the top-level keys written without a value, such as a `due_date:`
-// left behind or an `accounts:` whose entries are all commented out. yaml.v2 would decode
-// them as 0, false or a nil map, wiping out the earlier layers' settings.
-func dropNullKeys(data []byte) ([]byte, yaml.MapSlice, error) {
-	var doc yaml.MapSlice
-
-	err := yaml.Unmarshal(data, &doc)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	kept := slices.DeleteFunc(slices.Clone(doc), func(item yaml.MapItem) bool { return item.Value == nil })
-	if len(kept) == len(doc) {
-		return data, kept, nil
-	}
-
-	data, err = yaml.Marshal(kept)
-
-	return data, kept, err
 }
 
 func yamlKey(f reflect.StructField) string {
