@@ -35,6 +35,7 @@ To use this action in your workflow, you need to add a step to your workflow fil
 
 ### Inputs
 
+-   `config` (optional): Settings shared by several repositories, as YAML in the format of the configuration file. The configuration file is merged over them. See [Sharing Settings Across Repositories](#sharing-settings-across-repositories).
 -   `config_path` (optional): The path to the configuration file. Defaults to `.github/github-asana-request-review.yml`.
 
 ### Secrets
@@ -101,7 +102,7 @@ The action finds the comment for a pull request on the Asana task linked in the 
 
 ## Configuration File
 
-The action is configured via a YAML file. By default, it looks for `.github/github-asana-request-review.yml`.
+The action is configured via a YAML file. By default, it looks for `.github/github-asana-request-review.yml`. The file is optional when the `config` input is given and `config_path` is left at its default. A key written without a value, such as `due_date:`, is ignored, and so is an entry of `accounts` or `holidays` without one. A key written twice is an error.
 
 Here is an example of the configuration file:
 
@@ -129,8 +130,100 @@ accounts:
 
 -   `due_date` (integer): The number of business days to add to the current date to set the due date for the review subtask. Defaults to `1`.
 -   `complete_subtask_on_approve` (boolean): Completes the review subtask when the reviewer approves without a review body or line comments, and reopens it on any other review. Defaults to `true`. When `false`, the action does not change whether a subtask is complete, except that re-requesting a review reopens it.
--   `holidays` (map): A map of dates in `YYYY-MM-DD` format to `true`. These dates will be excluded when calculating the due date.
--   `accounts` (map): A map where the keys are GitHub usernames and the values are the corresponding Asana User GIDs. This is used to assign the subtask to the correct user in Asana.
+-   `holidays` (map): A map of dates in `YYYY-MM-DD` format to `true` (a holiday) or `false` (a business day, even on a weekend). Holidays are excluded when calculating the due date.
+-   `accounts` (map): A map where the keys are GitHub usernames and the values are the corresponding Asana User GIDs. This is used to assign the subtask to the correct user in Asana. A user mapped to `""` is treated like a user who is not listed, as one without an Asana account.
+
+### Sharing Settings Across Repositories
+
+To keep one set of settings for many repositories, put them in a reusable workflow in one repository and pass them in the `config` input. Each repository calls that workflow and keeps only its differences in its own configuration file.
+
+The reusable workflow, for example `.github/workflows/asana-request-review.yml` in `your-org/shared-workflows`:
+
+```yaml
+name: Asana Integration
+
+on:
+  workflow_call:
+
+jobs:
+  asana-integration:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: asana-integration-${{ github.repository }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - name: GitHub Asana Request Review Action
+        uses: keitap/github-asana-request-review-action@v2
+        with:
+          config: |
+            due_date: 1
+            holidays:
+              "2027-01-01": true
+              "2027-01-04": true
+            accounts:
+              alice: "1234567890123456"
+              bob: "2345678901234567"
+        env:
+          ASANA_TOKEN: ${{ secrets.ASANA_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+The workflow in each repository:
+
+```yaml
+name: Asana Integration
+
+on:
+  pull_request:
+    types:
+      - opened
+      - closed
+      - reopened
+      - converted_to_draft
+      - ready_for_review
+      - edited
+      - synchronize
+      - review_requested
+      - review_request_removed
+      - labeled
+      - unlabeled
+  pull_request_review:
+    types:
+      - submitted
+
+jobs:
+  asana-integration:
+    uses: your-org/shared-workflows/.github/workflows/asana-request-review.yml@main
+    secrets: inherit
+```
+
+-   A reusable workflow cannot declare the events that trigger it, so each repository lists them.
+-   `secrets: inherit` passes `ASANA_TOKEN` to the reusable workflow.
+-   If the repository that holds the reusable workflow is private, allow other repositories to use it under **Settings** > **Actions** > **General** > **Access**. See [Sharing actions and workflows with your organization](https://docs.github.com/en/actions/how-tos/reuse-automations/share-with-your-organization).
+-   An organization variable can hold the settings instead: `config: ${{ vars.ASANA_REQUEST_REVIEW_CONFIG }}`.
+-   The values passed in `with:` appear in the workflow run logs, so anyone who can read the logs can see the shared settings.
+
+`.github/github-asana-request-review.yml` in one of the repositories:
+
+```yaml
+due_date: 2
+holidays:
+  "2027-01-04": false
+accounts:
+  bob: ""
+  carol: "3456789012345678"
+```
+
+The configuration file is merged over the `config` input:
+
+-   A setting in the file replaces the one in the input, even when it is `false` or `0`. A setting the file leaves out, or writes without a value, keeps its value from the input.
+-   `accounts` and `holidays` merge entry by entry. The file adds entries and replaces the entries it shares with the input.
+-   To drop a shared entry in one repository, map the user to `""` (no Asana account) or the date to `false` (not a holiday). An entry without a value, such as `bob:`, does not drop it.
+
+In the repository above, reviews are due in 2 business days, 2027-01-01 is the only holiday, alice and carol have Asana accounts, and bob has none.
+
+The action logs the settings that the file replaces, such as `repository config overrides: ["accounts.bob" "due_date" "holidays.2027-01-04"]`, and warns about keys it does not know in the input or the file.
 
 ## Contributing
 
@@ -143,7 +236,3 @@ To build the action locally, you will need Go installed. You can run the tests w
 ## License
 
 This project is licensed under the [MIT License](LICENSE).
-
----
-
-_This README was generated by Jules, a generative AI bot from Google._
