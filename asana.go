@@ -237,7 +237,7 @@ func buildReviewCommentHTML(reviewURL string, reviewState string, reviewerPermal
 	return htmlText + `</body>`
 }
 
-func AddCodeReviewSubtaskComment(client *asana.Client, subtask *asana.Task, requester *Account, reviewer *Account, pr *github.PullRequestReviewEvent, commentCount int, completed *bool) (*asana.Story, error) {
+func AddCodeReviewSubtaskComment(client *asana.Client, subtask *asana.Task, reviewer *Account, pr *github.PullRequestReviewEvent, commentCount int) (*asana.Story, error) {
 	htmlText := buildReviewCommentHTML(
 		pr.Review.GetHTMLURL(),
 		pr.Review.GetState(),
@@ -246,29 +246,28 @@ func AddCodeReviewSubtaskComment(client *asana.Client, subtask *asana.Task, requ
 		commentCount,
 	)
 
-	story, err := subtask.CreateComment(client, &asana.StoryBase{
+	return subtask.CreateComment(client, &asana.StoryBase{
 		HTMLText: htmlText,
 	})
-	if err != nil {
-		return nil, err
-	}
+}
 
-	// reassign to requester.
-	err = subtask.Update(client, &asana.UpdateTaskRequest{
-		Assignee: requester.AsanaUserGID,
+// UpdateCodeReviewSubtaskState leaves the completion as it is when completed is nil.
+func UpdateCodeReviewSubtaskState(client *asana.Client, subtask *asana.Task, assignee *Account, completed *bool) error {
+	err := subtask.Update(client, &asana.UpdateTaskRequest{
+		Assignee: assignee.AsanaUserGID,
 		TaskBase: asana.TaskBase{Completed: completed},
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
 
-	log.Printf("subtask is updated to assignee:%s, status:%s", requester.Name, pr.Review.GetState())
+	log.Printf("subtask is updated to assignee:%s", assignee.Name)
 
 	if completed != nil {
 		log.Printf("subtask is updated to completed:%t", *completed)
 	}
 
-	return story, nil
+	return nil
 }
 
 func createPullRequestCommentText(requester *Account, pr *github.PullRequestEvent) string {

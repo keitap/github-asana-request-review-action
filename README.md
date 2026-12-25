@@ -9,7 +9,7 @@ This GitHub Action integrates your GitHub pull requests with Asana. When a revie
 - **Automatic Subtask Creation**: Creates an Asana subtask for code reviews when a reviewer is assigned on GitHub.
 - **User Mapping**: Maps GitHub users to Asana users.
 - **Task Updates**: Adds a separate comment for each PR to the Asana task, with a link to the PR, changed file counts, and labels, and keeps it in sync with the PR's current state on GitHub. The comment starts with the PR's state in GitHub's colors: 🟢 Open, ⚪ Draft, 🟣 Merged, or 🔴 Closed. The comment is pinned while the PR is open. Merging or closing the PR unpins it and keeps it in the activity feed. Reopening the PR pins it again.
-- **Review Updates**: Posts each submitted review on the reviewer's subtask and assigns the subtask back to the requester. An approval without a review body or line comments completes the subtask; any other review reopens it, and re-requesting the review reopens it and assigns it to the reviewer again. Set `complete_subtask_on_approve: false` to leave the subtask open.
+- **Review Updates**: Posts each submitted review on the reviewer's subtask and assigns the subtask back to the requester, unless GitHub still requests a review from that reviewer. An approval without a review body or line comments completes the subtask; any other review reopens it, and re-requesting the review reopens it and assigns it to the reviewer again. Set `complete_subtask_on_approve: false` to leave the subtask open.
 - **Business Day Calculation**: Sets a due date for the review subtask, skipping weekends and holidays.
 
 ## Workflow

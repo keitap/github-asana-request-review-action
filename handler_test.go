@@ -117,7 +117,7 @@ func TestHandler_getAssigneeOrRequester(t *testing.T) {
 			},
 		}
 
-		requester, err := h.getAssigneeOrRequester(prEvent)
+		requester, err := h.getAssigneeOrRequester(prEvent.PullRequest)
 		require.NoError(t, err)
 		require.NotNil(t, requester)
 		require.Equal(t, "keitap-2nd", requester.GitHubLogin)
@@ -133,7 +133,7 @@ func TestHandler_getAssigneeOrRequester(t *testing.T) {
 			},
 		}
 
-		requester, err := h.getAssigneeOrRequester(prEvent)
+		requester, err := h.getAssigneeOrRequester(prEvent.PullRequest)
 		require.NoError(t, err)
 		require.NotNil(t, requester)
 		require.Equal(t, "keitap", requester.GitHubLogin)
