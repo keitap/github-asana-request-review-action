@@ -116,6 +116,8 @@ func TestPullRequestReviewEventWritesCurrentState(t *testing.T) {
 	botPR := livePullRequest()
 	botPR.User = &github.User{Login: github.Ptr("some-bot"), Type: github.Ptr("Bot")}
 	botPR.Assignee = &github.User{Login: github.Ptr("keitap")}
+	botEvent := reviewEvent(eventReviewID, "approved")
+	botEvent.PullRequest.User = botPR.User
 
 	tests := []struct {
 		name         string
@@ -183,7 +185,7 @@ func TestPullRequestReviewEventWritesCurrentState(t *testing.T) {
 		},
 		{
 			name:  "pull request by a bot, now assigned to a person",
-			event: cleanApproval, live: botPR, pages: []reviews{{listed}},
+			event: botEvent, live: botPR, pages: []reviews{{listed}},
 			assigneeGID: requester.AsanaUserGID, completed: true,
 		},
 	}
@@ -191,14 +193,9 @@ func TestPullRequestReviewEventWritesCurrentState(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			asanaMux, update, posted := serveReviewSubtask(t)
 
-			event := *test.event
-			payload := *test.event.PullRequest
-			payload.User = test.live.User
-			event.PullRequest = &payload
-
 			h := newReviewHandler(t, asanaMux, serveReviewedPullRequest(t, test.live, test.lineComments, test.pages...))
 			h.conf.CompleteSubtaskOnApprove = !test.disabled
-			require.NoError(t, h.handlePullRequestReviewEvent(&event))
+			require.NoError(t, h.handlePullRequestReviewEvent(test.event))
 
 			assert.True(t, *posted)
 			assert.Equal(t, test.assigneeGID, update["assignee"])
@@ -213,8 +210,6 @@ func TestPullRequestReviewEventWritesCurrentState(t *testing.T) {
 }
 
 func TestPullRequestReviewEventErrors(t *testing.T) {
-	const pullPath = "/repos/keitap/github-actions-test/pulls/1"
-
 	failOn := func(method, path string, next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == method && r.URL.Path == path {
@@ -230,13 +225,12 @@ func TestPullRequestReviewEventErrors(t *testing.T) {
 	event := reviewEvent(eventReviewID, "approved")
 	reviews := []*github.PullRequestReview{listedReview(eventReviewID, reviewingLogin, "approved", "")}
 
-	for _, path := range []string{pullPath, pullPath + "/reviews"} {
+	for _, path := range []string{reviewedPullPath, reviewedPullPath + "/reviews"} {
 		t.Run("GitHub failure on "+path+" leaves Asana untouched", func(t *testing.T) {
 			asanaMux, update, posted := serveReviewSubtask(t)
 			h := newReviewHandler(t, asanaMux, failOn(http.MethodGet, path, serveReviewedPullRequest(t, livePullRequest(), nil, reviews)))
 
-			payload := *event
-			require.Error(t, h.handlePullRequestReviewEvent(&payload))
+			require.Error(t, h.handlePullRequestReviewEvent(event))
 			assert.Empty(t, update)
 			assert.False(t, *posted)
 		})
@@ -246,8 +240,7 @@ func TestPullRequestReviewEventErrors(t *testing.T) {
 		asanaMux, update, _ := serveReviewSubtask(t)
 		h := newReviewHandler(t, failOn(http.MethodPost, "/tasks/sub-1/stories", asanaMux), serveReviewedPullRequest(t, livePullRequest(), nil, reviews))
 
-		payload := *event
-		require.Error(t, h.handlePullRequestReviewEvent(&payload))
+		require.Error(t, h.handlePullRequestReviewEvent(event))
 		assert.Equal(t, requester.AsanaUserGID, update["assignee"])
 		assert.Equal(t, true, update["completed"])
 	})

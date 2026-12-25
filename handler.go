@@ -167,7 +167,7 @@ func (h *Handler) updateReviewers(pr *github.PullRequestEvent, requester *Accoun
 	// GitHub drops a reviewer from the live requested reviewers once they submit a review,
 	// so a run that starts late would otherwise miss the reviewer this event requested.
 	if requested := pr.GetRequestedReviewer(); pr.GetAction() == prEventActionReviewRequested && requested != nil &&
-		!slices.ContainsFunc(ghReviewers, func(u *github.User) bool { return u.GetLogin() == requested.GetLogin() }) {
+		!isReviewRequested(pr.PullRequest, requested.GetLogin()) {
 		ghReviewers = append(ghReviewers, requested)
 	}
 

@@ -105,35 +105,31 @@ func TestHandler_getAssigneeOrRequester(t *testing.T) {
 	h := NewHandler(conf, ac, gh)
 
 	t.Run("PR with assignee", func(t *testing.T) {
-		prEvent := &github.PullRequestReviewEvent{
-			PullRequest: &github.PullRequest{
-				User: &github.User{
-					Login: pString("bot"),
-					Type:  pString("Bot"),
-				},
-				Assignee: &github.User{
-					Login: pString("keitap-2nd"),
-				},
+		pr := &github.PullRequest{
+			User: &github.User{
+				Login: pString("bot"),
+				Type:  pString("Bot"),
+			},
+			Assignee: &github.User{
+				Login: pString("keitap-2nd"),
 			},
 		}
 
-		requester, err := h.getAssigneeOrRequester(prEvent.PullRequest)
+		requester, err := h.getAssigneeOrRequester(pr)
 		require.NoError(t, err)
 		require.NotNil(t, requester)
 		require.Equal(t, "keitap-2nd", requester.GitHubLogin)
 	})
 
 	t.Run("PR without assignee", func(t *testing.T) {
-		prEvent := &github.PullRequestReviewEvent{
-			PullRequest: &github.PullRequest{
-				User: &github.User{
-					Login: pString("keitap"),
-				},
-				Assignee: nil,
+		pr := &github.PullRequest{
+			User: &github.User{
+				Login: pString("keitap"),
 			},
+			Assignee: nil,
 		}
 
-		requester, err := h.getAssigneeOrRequester(prEvent.PullRequest)
+		requester, err := h.getAssigneeOrRequester(pr)
 		require.NoError(t, err)
 		require.NotNil(t, requester)
 		require.Equal(t, "keitap", requester.GitHubLogin)
@@ -246,30 +242,30 @@ func serveReviewSubtask(t *testing.T) (mux *http.ServeMux, update map[string]any
 	return mux, update, posted
 }
 
+const reviewedPullPath = "/repos/keitap/github-actions-test/pulls/1"
+
 // serveReviewedPullRequest serves GitHub's current state of the pull request in the review fixture,
 // with one page of reviews per element. lineComments maps a review ID to its number of line comments.
 func serveReviewedPullRequest(t *testing.T, live *github.PullRequest, lineComments map[int64]int, pages ...[]*github.PullRequestReview) *http.ServeMux {
 	t.Helper()
 
-	const path = "/repos/keitap/github-actions-test/pulls/1"
-
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET "+reviewedPullPath, func(w http.ResponseWriter, r *http.Request) {
 		assert.NoError(t, json.NewEncoder(w).Encode(live))
 	})
-	mux.HandleFunc("GET "+path+"/reviews", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET "+reviewedPullPath+"/reviews", func(w http.ResponseWriter, r *http.Request) {
 		page := 1
 		if p := r.URL.Query().Get("page"); p != "" {
 			page, _ = strconv.Atoi(p)
 		}
 
 		if page < len(pages) {
-			w.Header().Set("Link", fmt.Sprintf(`<http://%s%s/reviews?page=%d>; rel="next"`, r.Host, path, page+1))
+			w.Header().Set("Link", fmt.Sprintf(`<http://%s%s/reviews?page=%d>; rel="next"`, r.Host, reviewedPullPath, page+1))
 		}
 
 		assert.NoError(t, json.NewEncoder(w).Encode(pages[page-1]))
 	})
-	mux.HandleFunc("GET "+path+"/reviews/{id}/comments", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET "+reviewedPullPath+"/reviews/{id}/comments", func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		assert.NoError(t, err)
 		assert.NoError(t, json.NewEncoder(w).Encode(make([]github.PullRequestComment, lineComments[id])))
@@ -314,9 +310,7 @@ func TestPullRequestReviewEventCompletesSubtask(t *testing.T) {
 			pr.Review.State = github.Ptr(test.state)
 			pr.Review.Body = github.Ptr(test.body)
 
-			live := *pr.PullRequest
-			live.RequestedReviewers = nil
-			githubMux := serveReviewedPullRequest(t, &live, map[int64]int{pr.Review.GetID(): test.commentCount},
+			githubMux := serveReviewedPullRequest(t, livePullRequest(), map[int64]int{pr.Review.GetID(): test.commentCount},
 				[]*github.PullRequestReview{listedReview(pr.Review.GetID(), pr.Review.User.GetLogin(), test.state, test.body)})
 
 			conf, err := LoadConfig(nil)
