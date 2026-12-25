@@ -2,6 +2,7 @@ package githubasana
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -222,6 +223,9 @@ func serveReviewSubtask(t *testing.T) (mux *http.ServeMux, update map[string]any
 	mux.HandleFunc("GET /users/"+requester.AsanaUserGID, func(w http.ResponseWriter, r *http.Request) {
 		writeAsanaPage(t, w, map[string]string{"gid": requester.AsanaUserGID, "name": requester.Name}, "")
 	})
+	mux.HandleFunc("GET /users/"+reviewer.AsanaUserGID, func(w http.ResponseWriter, r *http.Request) {
+		writeAsanaPage(t, w, map[string]string{"gid": reviewer.AsanaUserGID, "name": reviewer.Name}, "")
+	})
 	mux.HandleFunc("GET /tasks/1162650948650897/subtasks", func(w http.ResponseWriter, r *http.Request) {
 		writeAsanaPage(t, w, []map[string]string{{"gid": "sub-1", "name": "✍️ Code review: #1 Reviewer (@keitap-2nd)"}}, "")
 	})
@@ -240,6 +244,48 @@ func serveReviewSubtask(t *testing.T) (mux *http.ServeMux, update map[string]any
 	})
 
 	return mux, update, posted
+}
+
+// serveReviewedPullRequest serves GitHub's current state of the pull request in the review fixture,
+// with one page of reviews per element. lineComments maps a review ID to its number of line comments.
+func serveReviewedPullRequest(t *testing.T, live *github.PullRequest, lineComments map[int64]int, pages ...[]*github.PullRequestReview) *http.ServeMux {
+	t.Helper()
+
+	const path = "/repos/keitap/github-actions-test/pulls/1"
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+		assert.NoError(t, json.NewEncoder(w).Encode(live))
+	})
+	mux.HandleFunc("GET "+path+"/reviews", func(w http.ResponseWriter, r *http.Request) {
+		page := 1
+		if p := r.URL.Query().Get("page"); p != "" {
+			page, _ = strconv.Atoi(p)
+		}
+
+		if page < len(pages) {
+			w.Header().Set("Link", fmt.Sprintf(`<http://%s%s/reviews?page=%d>; rel="next"`, r.Host, path, page+1))
+		}
+
+		assert.NoError(t, json.NewEncoder(w).Encode(pages[page-1]))
+	})
+	mux.HandleFunc("GET "+path+"/reviews/{id}/comments", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		assert.NoError(t, err)
+		assert.NoError(t, json.NewEncoder(w).Encode(make([]github.PullRequestComment, lineComments[id])))
+	})
+
+	return mux
+}
+
+// listedReview is a review as the reviews API returns it: unlike in a webhook, the state is in upper case.
+func listedReview(id int64, login, state, body string) *github.PullRequestReview {
+	return &github.PullRequestReview{
+		ID:    github.Ptr(id),
+		User:  &github.User{Login: github.Ptr(login)},
+		State: github.Ptr(strings.ToUpper(state)),
+		Body:  github.Ptr(body),
+	}
 }
 
 func TestPullRequestReviewEventCompletesSubtask(t *testing.T) {
@@ -264,14 +310,14 @@ func TestPullRequestReviewEventCompletesSubtask(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			asanaMux, update, posted := serveReviewSubtask(t)
 
-			githubMux := http.NewServeMux()
-			githubMux.HandleFunc("GET /repos/keitap/github-actions-test/pulls/1/reviews/649302993/comments", func(w http.ResponseWriter, r *http.Request) {
-				assert.NoError(t, json.NewEncoder(w).Encode(make([]github.PullRequestComment, test.commentCount)))
-			})
-
 			pr := loadRequestReviewSubmittedEvent()
 			pr.Review.State = github.Ptr(test.state)
 			pr.Review.Body = github.Ptr(test.body)
+
+			live := *pr.PullRequest
+			live.RequestedReviewers = nil
+			githubMux := serveReviewedPullRequest(t, &live, map[int64]int{pr.Review.GetID(): test.commentCount},
+				[]*github.PullRequestReview{listedReview(pr.Review.GetID(), pr.Review.User.GetLogin(), test.state, test.body)})
 
 			conf, err := LoadConfig(nil)
 			require.NoError(t, err)
