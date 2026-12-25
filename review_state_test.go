@@ -57,8 +57,8 @@ func TestReviewRunFinishingAfterNewerEvent(t *testing.T) {
 		completed   bool
 	}{
 		{name: "approval, then re-request", stale: "approved", assigneeGID: reviewer.AsanaUserGID, completed: false},
-		{name: "changes requested, then re-request", stale: "changes_requested", assigneeGID: reviewer.AsanaUserGID, completed: false},
 		{name: "approval, then changes requested", stale: "approved", newer: "changes_requested", assigneeGID: requester.AsanaUserGID, completed: false},
+		{name: "approval, then a comment", stale: "approved", newer: "commented", assigneeGID: requester.AsanaUserGID, completed: false},
 		{name: "changes requested, then approval", stale: "changes_requested", newer: "approved", assigneeGID: requester.AsanaUserGID, completed: true},
 	}
 	for _, test := range tests {
@@ -119,6 +119,9 @@ func TestPullRequestReviewEventWritesCurrentState(t *testing.T) {
 	botEvent := reviewEvent(eventReviewID, "approved")
 	botEvent.PullRequest.User = botPR.User
 
+	assignedPR := livePullRequest()
+	assignedPR.Assignee = &github.User{Login: github.Ptr(reviewingLogin)}
+
 	tests := []struct {
 		name         string
 		event        *github.PullRequestReviewEvent
@@ -164,13 +167,6 @@ func TestPullRequestReviewEventWritesCurrentState(t *testing.T) {
 			assigneeGID: requester.AsanaUserGID, completed: false,
 		},
 		{
-			name:  "newer approval with a line comment",
-			event: cleanApproval, live: livePullRequest(),
-			pages:        []reviews{{listed, listedReview(newerReviewID, reviewingLogin, "approved", "")}},
-			lineComments: map[int64]int{newerReviewID: 1},
-			assigneeGID:  requester.AsanaUserGID, completed: false,
-		},
-		{
 			name:  "newer approval without comments",
 			event: cleanApproval, live: livePullRequest(),
 			pages:        []reviews{{listed, listedReview(newerReviewID, reviewingLogin, "approved", "")}},
@@ -188,6 +184,11 @@ func TestPullRequestReviewEventWritesCurrentState(t *testing.T) {
 			event: botEvent, live: botPR, pages: []reviews{{listed}},
 			assigneeGID: requester.AsanaUserGID, completed: true,
 		},
+		{
+			name:  "pull request by a person, assigned to another person",
+			event: cleanApproval, live: assignedPR, pages: []reviews{{listed}},
+			assigneeGID: requester.AsanaUserGID, completed: true,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -197,7 +198,7 @@ func TestPullRequestReviewEventWritesCurrentState(t *testing.T) {
 			h.conf.CompleteSubtaskOnApprove = !test.disabled
 			require.NoError(t, h.handlePullRequestReviewEvent(test.event))
 
-			assert.True(t, *posted)
+			assert.NotEmpty(t, *posted)
 			assert.Equal(t, test.assigneeGID, update["assignee"])
 
 			if test.disabled {
@@ -207,6 +208,23 @@ func TestPullRequestReviewEventWritesCurrentState(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPullRequestReviewEventPostsItsOwnReview(t *testing.T) {
+	asanaMux, _, posted := serveReviewSubtask(t)
+	reviews := []*github.PullRequestReview{
+		listedReview(eventReviewID, reviewingLogin, "changes_requested", "Please fix."),
+		listedReview(newerReviewID, reviewingLogin, "approved", ""),
+	}
+	h := newReviewHandler(t, asanaMux, serveReviewedPullRequest(t, livePullRequest(), map[int64]int{eventReviewID: 1}, reviews))
+
+	event := reviewEvent(eventReviewID, "changes_requested")
+	event.Review.Body = github.Ptr("Please fix.")
+	require.NoError(t, h.handlePullRequestReviewEvent(event))
+
+	assert.Contains(t, *posted, "Changes requested")
+	assert.Contains(t, *posted, "1 comment<")
+	assert.Contains(t, *posted, "Please fix.")
 }
 
 func TestPullRequestReviewEventErrors(t *testing.T) {
@@ -225,16 +243,23 @@ func TestPullRequestReviewEventErrors(t *testing.T) {
 	event := reviewEvent(eventReviewID, "approved")
 	reviews := []*github.PullRequestReview{listedReview(eventReviewID, reviewingLogin, "approved", "")}
 
-	for _, path := range []string{reviewedPullPath, reviewedPullPath + "/reviews"} {
+	for _, path := range []string{reviewedPullPath, reviewedPullPath + "/reviews", reviewedPullPath + "/reviews/649302993/comments"} {
 		t.Run("GitHub failure on "+path+" leaves Asana untouched", func(t *testing.T) {
 			asanaMux, update, posted := serveReviewSubtask(t)
 			h := newReviewHandler(t, asanaMux, failOn(http.MethodGet, path, serveReviewedPullRequest(t, livePullRequest(), nil, reviews)))
 
-			require.Error(t, h.handlePullRequestReviewEvent(event))
+			require.ErrorContains(t, h.handlePullRequestReviewEvent(event), "403")
 			assert.Empty(t, update)
-			assert.False(t, *posted)
+			assert.Empty(t, *posted)
 		})
 	}
+
+	t.Run("a state that cannot be written fails the run", func(t *testing.T) {
+		asanaMux, _, _ := serveReviewSubtask(t)
+		h := newReviewHandler(t, failOn(http.MethodPut, "/tasks/sub-1", asanaMux), serveReviewedPullRequest(t, livePullRequest(), nil, reviews))
+
+		require.Error(t, h.handlePullRequestReviewEvent(event))
+	})
 
 	t.Run("a comment that cannot be posted does not hold back the state", func(t *testing.T) {
 		asanaMux, update, _ := serveReviewSubtask(t)

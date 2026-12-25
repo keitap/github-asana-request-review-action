@@ -208,12 +208,12 @@ func TestHandler_upsertReviewerReassign(t *testing.T) {
 }
 
 // serveReviewSubtask serves the review subtask of the approved review fixture,
-// and records whether a review was posted and the fields of the subtask update.
-func serveReviewSubtask(t *testing.T) (mux *http.ServeMux, update map[string]any, posted *bool) {
+// and records the posted comment and the fields of the subtask update.
+func serveReviewSubtask(t *testing.T) (mux *http.ServeMux, update map[string]any, posted *string) {
 	t.Helper()
 
 	update = map[string]any{}
-	posted = new(false)
+	posted = new("")
 
 	mux = http.NewServeMux()
 	mux.HandleFunc("GET /users/"+requester.AsanaUserGID, func(w http.ResponseWriter, r *http.Request) {
@@ -226,7 +226,10 @@ func serveReviewSubtask(t *testing.T) (mux *http.ServeMux, update map[string]any
 		writeAsanaPage(t, w, []map[string]string{{"gid": "sub-1", "name": "✍️ Code review: #1 Reviewer (@keitap-2nd)"}}, "")
 	})
 	mux.HandleFunc("POST /tasks/sub-1/stories", func(w http.ResponseWriter, r *http.Request) {
-		*posted = true
+		var body struct{ Data map[string]any }
+
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		*posted, _ = body.Data["html_text"].(string)
 		writeAsanaPage(t, w, map[string]string{"gid": "story-1"}, "")
 	})
 	mux.HandleFunc("PUT /tasks/sub-1", func(w http.ResponseWriter, r *http.Request) {
@@ -321,7 +324,7 @@ func TestPullRequestReviewEventCompletesSubtask(t *testing.T) {
 			h := NewHandler(conf, newFakeAsanaClient(t, asanaMux), newFakeGitHubClient(t, githubMux))
 			require.NoError(t, h.handlePullRequestReviewEvent(pr))
 
-			assert.True(t, *posted)
+			assert.NotEmpty(t, *posted)
 			assert.Equal(t, requester.AsanaUserGID, update["assignee"])
 
 			if test.disabled {
