@@ -8,6 +8,9 @@ workflows:
         - 'github/gh-actions-lock@verify/v0.5.1'
     '.github/workflows/govulncheck.yml':
         - 'golang/govulncheck-action@v1.0.4'
+    '.github/workflows/integration.yml':
+        - 'actions/checkout@v7.0.0'
+        - 'actions/setup-go@v7.1.0'
     '.github/workflows/lint.yml':
         - 'actions/checkout@v7.0.0'
         - 'golangci/golangci-lint-action@v9.3.0'
