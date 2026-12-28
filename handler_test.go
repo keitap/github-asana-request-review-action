@@ -2,6 +2,7 @@ package githubasana
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -104,35 +105,31 @@ func TestHandler_getAssigneeOrRequester(t *testing.T) {
 	h := NewHandler(conf, ac, gh)
 
 	t.Run("PR with assignee", func(t *testing.T) {
-		prEvent := &github.PullRequestReviewEvent{
-			PullRequest: &github.PullRequest{
-				User: &github.User{
-					Login: pString("bot"),
-					Type:  pString("Bot"),
-				},
-				Assignee: &github.User{
-					Login: pString("keitap-2nd"),
-				},
+		pr := &github.PullRequest{
+			User: &github.User{
+				Login: pString("bot"),
+				Type:  pString("Bot"),
+			},
+			Assignee: &github.User{
+				Login: pString("keitap-2nd"),
 			},
 		}
 
-		requester, err := h.getAssigneeOrRequester(prEvent)
+		requester, err := h.getAssigneeOrRequester(pr)
 		require.NoError(t, err)
 		require.NotNil(t, requester)
 		require.Equal(t, "keitap-2nd", requester.GitHubLogin)
 	})
 
 	t.Run("PR without assignee", func(t *testing.T) {
-		prEvent := &github.PullRequestReviewEvent{
-			PullRequest: &github.PullRequest{
-				User: &github.User{
-					Login: pString("keitap"),
-				},
-				Assignee: nil,
+		pr := &github.PullRequest{
+			User: &github.User{
+				Login: pString("keitap"),
 			},
+			Assignee: nil,
 		}
 
-		requester, err := h.getAssigneeOrRequester(prEvent)
+		requester, err := h.getAssigneeOrRequester(pr)
 		require.NoError(t, err)
 		require.NotNil(t, requester)
 		require.Equal(t, "keitap", requester.GitHubLogin)
@@ -211,22 +208,28 @@ func TestHandler_upsertReviewerReassign(t *testing.T) {
 }
 
 // serveReviewSubtask serves the review subtask of the approved review fixture,
-// and records whether a review was posted and the fields of the subtask update.
-func serveReviewSubtask(t *testing.T) (mux *http.ServeMux, update map[string]any, posted *bool) {
+// and records the posted comment and the fields of the subtask update.
+func serveReviewSubtask(t *testing.T) (mux *http.ServeMux, update map[string]any, posted *string) {
 	t.Helper()
 
 	update = map[string]any{}
-	posted = new(false)
+	posted = new("")
 
 	mux = http.NewServeMux()
 	mux.HandleFunc("GET /users/"+requester.AsanaUserGID, func(w http.ResponseWriter, r *http.Request) {
 		writeAsanaPage(t, w, map[string]string{"gid": requester.AsanaUserGID, "name": requester.Name}, "")
 	})
+	mux.HandleFunc("GET /users/"+reviewer.AsanaUserGID, func(w http.ResponseWriter, r *http.Request) {
+		writeAsanaPage(t, w, map[string]string{"gid": reviewer.AsanaUserGID, "name": reviewer.Name}, "")
+	})
 	mux.HandleFunc("GET /tasks/1162650948650897/subtasks", func(w http.ResponseWriter, r *http.Request) {
 		writeAsanaPage(t, w, []map[string]string{{"gid": "sub-1", "name": "✍️ Code review: #1 Reviewer (@keitap-2nd)"}}, "")
 	})
 	mux.HandleFunc("POST /tasks/sub-1/stories", func(w http.ResponseWriter, r *http.Request) {
-		*posted = true
+		var body struct{ Data map[string]any }
+
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		*posted, _ = body.Data["html_text"].(string)
 		writeAsanaPage(t, w, map[string]string{"gid": "story-1"}, "")
 	})
 	mux.HandleFunc("PUT /tasks/sub-1", func(w http.ResponseWriter, r *http.Request) {
@@ -240,6 +243,48 @@ func serveReviewSubtask(t *testing.T) (mux *http.ServeMux, update map[string]any
 	})
 
 	return mux, update, posted
+}
+
+const reviewedPullPath = "/repos/keitap/github-actions-test/pulls/1"
+
+// serveReviewedPullRequest serves GitHub's current state of the pull request in the review fixture,
+// with one page of reviews per element. lineComments maps a review ID to its number of line comments.
+func serveReviewedPullRequest(t *testing.T, live *github.PullRequest, lineComments map[int64]int, pages ...[]*github.PullRequestReview) *http.ServeMux {
+	t.Helper()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+reviewedPullPath, func(w http.ResponseWriter, r *http.Request) {
+		assert.NoError(t, json.NewEncoder(w).Encode(live))
+	})
+	mux.HandleFunc("GET "+reviewedPullPath+"/reviews", func(w http.ResponseWriter, r *http.Request) {
+		page := 1
+		if p := r.URL.Query().Get("page"); p != "" {
+			page, _ = strconv.Atoi(p)
+		}
+
+		if page < len(pages) {
+			w.Header().Set("Link", fmt.Sprintf(`<http://%s%s/reviews?page=%d>; rel="next"`, r.Host, reviewedPullPath, page+1))
+		}
+
+		assert.NoError(t, json.NewEncoder(w).Encode(pages[page-1]))
+	})
+	mux.HandleFunc("GET "+reviewedPullPath+"/reviews/{id}/comments", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		assert.NoError(t, err)
+		assert.NoError(t, json.NewEncoder(w).Encode(make([]github.PullRequestComment, lineComments[id])))
+	})
+
+	return mux
+}
+
+// listedReview is a review as the reviews API returns it: unlike in a webhook, the state is in upper case.
+func listedReview(id int64, login, state, body string) *github.PullRequestReview {
+	return &github.PullRequestReview{
+		ID:    github.Ptr(id),
+		User:  &github.User{Login: github.Ptr(login)},
+		State: github.Ptr(strings.ToUpper(state)),
+		Body:  github.Ptr(body),
+	}
 }
 
 func TestPullRequestReviewEventCompletesSubtask(t *testing.T) {
@@ -264,14 +309,12 @@ func TestPullRequestReviewEventCompletesSubtask(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			asanaMux, update, posted := serveReviewSubtask(t)
 
-			githubMux := http.NewServeMux()
-			githubMux.HandleFunc("GET /repos/keitap/github-actions-test/pulls/1/reviews/649302993/comments", func(w http.ResponseWriter, r *http.Request) {
-				assert.NoError(t, json.NewEncoder(w).Encode(make([]github.PullRequestComment, test.commentCount)))
-			})
-
 			pr := loadRequestReviewSubmittedEvent()
 			pr.Review.State = github.Ptr(test.state)
 			pr.Review.Body = github.Ptr(test.body)
+
+			githubMux := serveReviewedPullRequest(t, livePullRequest(), map[int64]int{pr.Review.GetID(): test.commentCount},
+				[]*github.PullRequestReview{listedReview(pr.Review.GetID(), pr.Review.User.GetLogin(), test.state, test.body)})
 
 			conf, err := LoadConfig(nil)
 			require.NoError(t, err)
@@ -281,7 +324,7 @@ func TestPullRequestReviewEventCompletesSubtask(t *testing.T) {
 			h := NewHandler(conf, newFakeAsanaClient(t, asanaMux), newFakeGitHubClient(t, githubMux))
 			require.NoError(t, h.handlePullRequestReviewEvent(pr))
 
-			assert.True(t, *posted)
+			assert.NotEmpty(t, *posted)
 			assert.Equal(t, requester.AsanaUserGID, update["assignee"])
 
 			if test.disabled {

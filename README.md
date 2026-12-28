@@ -9,7 +9,7 @@ This GitHub Action integrates your GitHub pull requests with Asana. When a revie
 - **Automatic Subtask Creation**: Creates an Asana subtask for code reviews when a reviewer is assigned on GitHub.
 - **User Mapping**: Maps GitHub users to Asana users.
 - **Task Updates**: Adds a separate comment for each PR to the Asana task, with a link to the PR, changed file counts, and labels, and keeps it in sync with the PR's current state on GitHub. The comment starts with the PR's state in GitHub's colors: 🟢 Open, ⚪ Draft, 🟣 Merged, or 🔴 Closed. The comment is pinned while the PR is open. Merging or closing the PR unpins it and keeps it in the activity feed. Reopening the PR pins it again.
-- **Review Updates**: Posts each submitted review on the reviewer's subtask and assigns the subtask back to the requester. An approval without a review body or line comments completes the subtask; any other review reopens it, and re-requesting the review reopens it and assigns it to the reviewer again. Set `complete_subtask_on_approve: false` to leave the subtask open.
+- **Review Updates**: Posts each submitted review on the reviewer's subtask and assigns the subtask back to the requester, unless GitHub still requests a review from that reviewer. An approval without a review body or line comments completes the subtask; any other review reopens it, and re-requesting the review reopens it and assigns it to the reviewer again. Set `complete_subtask_on_approve: false` to leave the subtask open.
 - **Business Day Calculation**: Sets a due date for the review subtask, skipping weekends and holidays.
 
 ## Workflow
@@ -66,9 +66,17 @@ on:
     types:
       - submitted
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   asana-integration:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - name: GitHub Asana Request Review Action
         uses: keitap/github-asana-request-review-action@v2
@@ -79,18 +87,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
 
-### Running Events One at a Time (Optional)
+The action needs `contents: read` to read the configuration file, and `pull-requests: read` to read the pull request and its reviews.
 
-Events for the same pull request can run at the same time, so the action may create two comments for one pull request. It unpins the extra comment at the next event of that pull request. To avoid this, queue the runs for each pull request:
+### Running Events One at a Time
 
-```yaml
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
-  cancel-in-progress: false
-  queue: max
-```
+Keep the `concurrency` setting of the example. It queues the runs for each pull request, and the action relies on it: see [Design philosophy](docs/design.md). When runs for the same pull request overlap, the action may create two comments or two review subtasks. It unpins the extra comment at the next event. With two review subtasks for one reviewer, later runs fail until you delete one of them.
 
-Keep `queue: max`. With the default `queue: single`, a new run cancels the run that is waiting, and the event of the canceled run, such as a submitted review, is lost. Queued runs may start in any order; the action reads the current state of the pull request, so the order does not change the pinned comment.
+Keep `queue: max` too. With the default `queue: single`, a new run cancels the run that is waiting, and the event of the canceled run, such as a submitted review, is lost. Queued runs may start in any order. The action reads the current state of the pull request, so a run that starts late does not overwrite a newer state.
 
 ### Limitations
 
@@ -194,12 +197,16 @@ on:
 
 jobs:
   asana-integration:
+    permissions:
+      contents: read
+      pull-requests: read
     uses: your-org/shared-workflows/.github/workflows/asana-request-review.yml@main
     secrets: inherit
 ```
 
 -   A reusable workflow cannot declare the events that trigger it, so each repository lists them.
 -   `secrets: inherit` passes `ASANA_TOKEN` to the reusable workflow.
+-   Each repository sets `permissions`, because a reusable workflow cannot raise the permissions that its caller gives it.
 -   If the repository that holds the reusable workflow is private, allow other repositories to use it under **Settings** > **Actions** > **General** > **Access**. See [Sharing actions and workflows with your organization](https://docs.github.com/en/actions/how-tos/reuse-automations/share-with-your-organization).
 -   An organization variable can hold the settings instead: `config: ${{ vars.ASANA_REQUEST_REVIEW_CONFIG }}`.
 -   The values passed in `with:` appear in the workflow run logs, so anyone who can read the logs can see the shared settings.

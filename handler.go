@@ -167,7 +167,7 @@ func (h *Handler) updateReviewers(pr *github.PullRequestEvent, requester *Accoun
 	// GitHub drops a reviewer from the live requested reviewers once they submit a review,
 	// so a run that starts late would otherwise miss the reviewer this event requested.
 	if requested := pr.GetRequestedReviewer(); pr.GetAction() == prEventActionReviewRequested && requested != nil &&
-		!slices.ContainsFunc(ghReviewers, func(u *github.User) bool { return u.GetLogin() == requested.GetLogin() }) {
+		!isReviewRequested(pr.PullRequest, requested.GetLogin()) {
 		ghReviewers = append(ghReviewers, requested)
 	}
 
@@ -233,17 +233,12 @@ func (h *Handler) upsertReviewer(pr *github.PullRequestEvent, requester *Account
 // The event is stale when the job is re-run, so the live pull request must still request the reviewer.
 func reRequestedAssignee(pr *github.PullRequestEvent, reviewer *Account) string {
 	if pr.GetAction() != prEventActionReviewRequested ||
-		pr.GetRequestedReviewer().GetLogin() != reviewer.GitHubLogin {
+		pr.GetRequestedReviewer().GetLogin() != reviewer.GitHubLogin ||
+		!isReviewRequested(pr.PullRequest, reviewer.GitHubLogin) {
 		return ""
 	}
 
-	for _, user := range pr.PullRequest.RequestedReviewers {
-		if user.GetLogin() == reviewer.GitHubLogin {
-			return reviewer.AsanaUserGID
-		}
-	}
-
-	return ""
+	return reviewer.AsanaUserGID
 }
 
 func (h *Handler) fetchAccount(githubLogin string) (*Account, error) {
@@ -269,13 +264,6 @@ func (h *Handler) handlePullRequestReviewEvent(pr *github.PullRequestReviewEvent
 		return nil
 	}
 
-	requester, err := h.getAssigneeOrRequester(pr)
-	if err != nil {
-		return fmt.Errorf(": %w", err)
-	}
-
-	log.Printf("requester: %s:%s", requester.Name, requester.AsanaUserGID)
-
 	reviewer, err := h.fetchAccount(pr.Review.User.GetLogin())
 	if err != nil {
 		return fmt.Errorf(": %w", err)
@@ -292,6 +280,15 @@ func (h *Handler) handlePullRequestReviewEvent(pr *github.PullRequestReviewEvent
 		return nil
 	}
 
+	assignee, completed, err := h.currentReviewState(pr, reviewer)
+	if err != nil {
+		return fmt.Errorf(": %w", err)
+	}
+
+	if err := UpdateCodeReviewSubtaskState(h.ac, subtask, assignee, completed); err != nil {
+		return fmt.Errorf(": %w", err)
+	}
+
 	commentCount, err := getReviewCommentCount(
 		h.gh,
 		pr.GetRepo().GetOwner().GetLogin(),
@@ -303,8 +300,7 @@ func (h *Handler) handlePullRequestReviewEvent(pr *github.PullRequestReviewEvent
 		return fmt.Errorf(": %w", err)
 	}
 
-	_, err = AddCodeReviewSubtaskComment(h.ac, subtask, requester, reviewer, pr, commentCount, h.subtaskCompletion(pr.Review, commentCount))
-	if err != nil {
+	if _, err := AddCodeReviewSubtaskComment(h.ac, subtask, reviewer, pr, commentCount); err != nil {
 		return fmt.Errorf(": %w", err)
 	}
 
@@ -313,22 +309,66 @@ func (h *Handler) handlePullRequestReviewEvent(pr *github.PullRequestReviewEvent
 	return nil
 }
 
-func (h *Handler) subtaskCompletion(review *github.PullRequestReview, commentCount int) *bool {
-	if !h.conf.CompleteSubtaskOnApprove {
-		return nil
+func (h *Handler) currentReviewState(pr *github.PullRequestReviewEvent, reviewer *Account) (assignee *Account, completed *bool, err error) {
+	owner, repo, number := pr.GetRepo().GetOwner().GetLogin(), pr.GetRepo().GetName(), pr.PullRequest.GetNumber()
+
+	// The review in the payload is not used: runs may finish in any order,
+	// so a newer review or a re-request may already be on the subtask.
+	live, err := getPullRequest(h.gh, owner, repo, number)
+	if err != nil {
+		return nil, nil, err
 	}
 
-	return new(review.GetState() == "approved" && strings.TrimSpace(review.GetBody()) == "" && commentCount == 0)
+	if h.conf.CompleteSubtaskOnApprove {
+		completed = new(false)
+	}
+
+	if isReviewRequested(live, reviewer.GitHubLogin) {
+		return reviewer, completed, nil
+	}
+
+	requester, err := h.getAssigneeOrRequester(live)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if completed != nil {
+		*completed, err = isApprovedWithoutComments(h.gh, owner, repo, number, reviewer.GitHubLogin)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	return requester, completed, nil
 }
 
-// getAssigneeOrRequester retrieves the assignee or requester for the given pull request review event.
+func isReviewRequested(pr *github.PullRequest, login string) bool {
+	return slices.ContainsFunc(pr.RequestedReviewers, func(u *github.User) bool { return u.GetLogin() == login })
+}
+
+func isApprovedWithoutComments(gh *github.Client, owner, repo string, number int, login string) (bool, error) {
+	review, err := getLatestReview(gh, owner, repo, number, login)
+	if err != nil {
+		return false, err
+	}
+
+	if review.GetState() != "APPROVED" || strings.TrimSpace(review.GetBody()) != "" {
+		return false, nil
+	}
+
+	commentCount, err := getReviewCommentCount(gh, owner, repo, number, review.GetID())
+
+	return commentCount == 0, err
+}
+
+// getAssigneeOrRequester retrieves the assignee or requester for the given pull request.
 // If the pull request user is a bot and an assignee exists, it fetches the assignee account.
 // Otherwise, it fetches the account of the pull request's user. Returns the account or an error if fetching fails.
-func (h *Handler) getAssigneeOrRequester(pr *github.PullRequestReviewEvent) (requester *Account, err error) {
-	if pr.PullRequest.User.GetType() == "Bot" && pr.PullRequest.Assignee != nil {
-		log.Printf("pull request user is a bot: %s", pr.PullRequest.User.GetLogin())
+func (h *Handler) getAssigneeOrRequester(pr *github.PullRequest) (requester *Account, err error) {
+	if pr.User.GetType() == "Bot" && pr.Assignee != nil {
+		log.Printf("pull request user is a bot: %s", pr.User.GetLogin())
 
-		requester, err = h.fetchAccount(pr.PullRequest.Assignee.GetLogin())
+		requester, err = h.fetchAccount(pr.Assignee.GetLogin())
 		if err != nil {
 			return nil, fmt.Errorf(": %w", err)
 		}
@@ -336,7 +376,7 @@ func (h *Handler) getAssigneeOrRequester(pr *github.PullRequestReviewEvent) (req
 		return requester, nil
 	}
 
-	requester, err = h.fetchAccount(pr.PullRequest.User.GetLogin())
+	requester, err = h.fetchAccount(pr.User.GetLogin())
 	if err != nil {
 		return nil, fmt.Errorf(": %w", err)
 	}

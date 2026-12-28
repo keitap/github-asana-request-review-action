@@ -522,7 +522,7 @@ func TestCodeReviewSubtask(t *testing.T) {
 	t.Run("AddCodeReviewSubtaskComment", func(t *testing.T) {
 		pr := loadRequestReviewSubmittedEvent()
 
-		_, err := AddCodeReviewSubtaskComment(c, subtask, requester, reviewer, pr, 3, nil)
+		_, err := AddCodeReviewSubtaskComment(c, subtask, reviewer, pr, 3)
 		require.NoError(t, err)
 	})
 
@@ -534,7 +534,7 @@ func TestCodeReviewSubtask(t *testing.T) {
 		// Posting it to Asana verifies the escaped html_text renders correctly.
 		pr.Review.Body = github.Ptr("> quoted line from a previous comment\n\nPlease keep a record of the source in the PR.")
 
-		_, err := AddCodeReviewSubtaskComment(c, subtask, requester, reviewer, pr, 3, nil)
+		_, err := AddCodeReviewSubtaskComment(c, subtask, reviewer, pr, 3)
 		require.NoError(t, err)
 	})
 
@@ -542,7 +542,7 @@ func TestCodeReviewSubtask(t *testing.T) {
 		pr := loadRequestReviewSubmittedEvent()
 		pr.Review.Body = github.Ptr(specialChars)
 
-		story, err := AddCodeReviewSubtaskComment(c, subtask, requester, reviewer, pr, 0, nil)
+		story, err := AddCodeReviewSubtaskComment(c, subtask, reviewer, pr, 0)
 		require.NoError(t, err)
 		assert.Contains(t, html.UnescapeString(fetchStory(t, c, story.ID).HTMLText), "<blockquote>"+specialChars+"</blockquote>")
 	})
@@ -556,16 +556,13 @@ func TestCodeReviewSubtaskCompletion(t *testing.T) {
 	subtask, err := AddCodeReviewSubtask(c, createTask(), 124, requester, reviewer, asana.Date(time.Now().AddDate(0, 0, 3)), loadRequestReviewRequestedEvent())
 	require.NoError(t, err)
 
-	t.Run("AddCodeReviewSubtaskComment completes the subtask", func(t *testing.T) {
-		pr := loadRequestReviewSubmittedEvent()
-		pr.Review.Body = github.Ptr("")
-
-		_, err := AddCodeReviewSubtaskComment(c, subtask, requester, reviewer, pr, 0, new(true))
-		require.NoError(t, err)
+	t.Run("UpdateCodeReviewSubtaskState completes the subtask and assigns the requester", func(t *testing.T) {
+		require.NoError(t, UpdateCodeReviewSubtaskState(c, subtask, requester, new(true)))
 
 		fetched := &asana.Task{ID: subtask.ID}
 		require.NoError(t, fetched.Fetch(c))
 		assert.True(t, *fetched.Completed)
+		assert.Equal(t, requester.AsanaUserGID, fetched.Assignee.ID)
 	})
 
 	t.Run("FindCodeReviewSubtask finds a completed subtask", func(t *testing.T) {
