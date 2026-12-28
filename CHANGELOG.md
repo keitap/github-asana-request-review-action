@@ -1,5 +1,24 @@
 # Changelog
 
+## [2.1.0](https://github.com/keitap/github-asana-request-review-action/compare/v2.0.0...v2.1.0) (2026-12-28)
+
+
+### Features
+
+* take a shared config as an input and merge the repository file over it ([#58](https://github.com/keitap/github-asana-request-review-action/issues/58)) ([be96dd4](https://github.com/keitap/github-asana-request-review-action/commit/be96dd409b6f9d47eb68bcef19e38ded677259cd))
+
+
+### Bug Fixes
+
+* ignore config keys without a value instead of reading them as 0, false or empty ([#58](https://github.com/keitap/github-asana-request-review-action/issues/58)) ([be96dd4](https://github.com/keitap/github-asana-request-review-action/commit/be96dd409b6f9d47eb68bcef19e38ded677259cd))
+* keep a stale review run from overwriting a newer state in Asana ([#63](https://github.com/keitap/github-asana-request-review-action/issues/63)) ([f90b2aa](https://github.com/keitap/github-asana-request-review-action/commit/f90b2aa197cbc4bcefebe76725e720d9ab398370))
+* report a config key written twice as an error instead of using the last one ([#58](https://github.com/keitap/github-asana-request-review-action/issues/58)) ([be96dd4](https://github.com/keitap/github-asana-request-review-action/commit/be96dd409b6f9d47eb68bcef19e38ded677259cd))
+
+
+### Miscellaneous
+
+* set up the repository for contributors and coding agents ([#64](https://github.com/keitap/github-asana-request-review-action/issues/64)) ([def4da6](https://github.com/keitap/github-asana-request-review-action/commit/def4da6e7f1bc0192ebc247547e7a618fed8d685))
+
 ## [2.0.0](https://github.com/keitap/github-asana-request-review-action/compare/v1.1.8...v2.0.0) (2026-12-21)
 
 
