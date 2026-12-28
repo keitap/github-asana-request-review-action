@@ -35,9 +35,10 @@ These principles assume that runs for the same pull request do not overlap. The 
 3. Light processing
 4. Immediacy and completeness
 
-The first three come before the fourth, so the action accepts these limits:
+The first three come before the fourth, so the action currently accepts these limits. They are trade-offs, not rules. Reconsider one when it causes a real problem.
 
 - A change that a run failed to write is written by a re-run or by the next event for the same target. There is no periodic sync.
+- The action trusts the state that GitHub returns. An outdated response right after a change is possible in theory, but it has not been observed.
 - Manual changes in Asana are not detected and may be overwritten.
 - Some changes, such as a merge, are not reflected in subtasks.
 - A re-run adds the same review comment again.
