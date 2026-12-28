@@ -49,9 +49,8 @@ func init() {
 }
 
 // requireAsanaToken guards tests that hit the live Asana API. It skips only
-// when SKIP_INTEGRATION_TEST is explicitly set (e.g. Dependabot runs, which
-// have no access to secrets); otherwise a missing token fails loudly so a
-// misconfigured secret is not silently treated as a pass.
+// when SKIP_INTEGRATION_TEST is explicitly set; otherwise a missing token fails
+// loudly so a misconfigured secret is not silently treated as a pass.
 func requireAsanaToken(t *testing.T) {
 	t.Helper()
 
