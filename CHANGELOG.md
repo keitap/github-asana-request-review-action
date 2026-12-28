@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.1.1](https://github.com/keitap/github-asana-request-review-action/compare/v2.1.0...v2.1.1) (2026-12-28)
+
+
+### CI
+
+* Bump actions/checkout from 7.0.0 to 7.0.1 ([#62](https://github.com/keitap/github-asana-request-review-action/issues/62)) ([58a7ae5](https://github.com/keitap/github-asana-request-review-action/commit/58a7ae51f7f2dd51d2621fe85d58961d29dd7552))
+* Bump docker/build-push-action from 7.3.0 to 7.4.0 ([#61](https://github.com/keitap/github-asana-request-review-action/issues/61)) ([8931bb3](https://github.com/keitap/github-asana-request-review-action/commit/8931bb382d10c8f505050c21380d012c19bbede4))
+* Bump trufflesecurity/trufflehog from 3.100.1 to 3.100.2 ([#60](https://github.com/keitap/github-asana-request-review-action/issues/60)) ([5022a1c](https://github.com/keitap/github-asana-request-review-action/commit/5022a1c4b5bf14e31236aabbd736883951412472))
+
 ## [2.1.0](https://github.com/keitap/github-asana-request-review-action/compare/v2.0.0...v2.1.0) (2026-12-28)
 
 
